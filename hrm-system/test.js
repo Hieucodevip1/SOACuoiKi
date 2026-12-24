@@ -9,7 +9,7 @@ process.env.ATTENDANCE_DB_FILE = ':memory:';
 process.env.LEAVE_DB_FILE = ':memory:';
 process.env.PAYROLL_DB_FILE = ':memory:';
 process.env.INTERNAL_SERVICE_TOKEN = 'test-internal-service-token-at-least-32-bytes';
-process.env.NOTIFICATION_SERVICE_TIMEOUT_MS = '200';
+process.env.NOTIFICATION_SERVICE_TIMEOUT_MS = '1000';
 process.env.CONFIG_SERVICE_TIMEOUT_MS = '200';
 process.env.IDENTITY_SERVICE_TIMEOUT_MS = '3000';
 process.env.EMPLOYEE_SERVICE_TIMEOUT_MS = '200';
@@ -739,6 +739,13 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   ok((await call('PUT', '/settings', { tax_brackets: '10:5;5:10;*:35' }, A)).s === 400, 'bieu thue sai thu tu');
   ok((await call('PUT', '/settings', { bhxh_rate: '150' }, A)).s === 400, 'ty le > 100');
   ok((await call('PUT', '/settings', { overtime_rate: '4' }, A)).s === 400, 'hệ số tăng ca ngoài phạm vi bị từ chối');
+  ok((await call('PUT', '/settings', { ot_weekend_rate: '0.5' }, A)).s === 400, 'hệ số tăng ca cuối tuần dưới 1 bị từ chối');
+  ok((await call('PUT', '/settings', { ot_holiday_rate: '6' }, A)).s === 400, 'hệ số tăng ca ngày lễ trên 5 bị từ chối');
+  ok((await call('PUT', '/settings', { ot_weekday_rate: '' }, A)).s === 400, 'hệ số tăng ca ngày thường rỗng bị từ chối');
+  ok((await call('PUT', '/settings', { ot_weekday_rate: '1.5', ot_weekend_rate: '2', ot_holiday_rate: '3' }, A)).s === 200, 'lưu hệ số tăng ca theo loại ngày');
+  const otSettings = (await call('GET', '/settings', null, A)).d;
+  ok(otSettings.ot_weekday_rate === '1.5' && otSettings.ot_weekend_rate === '2' && otSettings.ot_holiday_rate === '3',
+    'settings trả hệ số tăng ca theo loại ngày');
   ok((await call('GET', '/settings', null, U1)).s === 403, 'nhan vien khong xem cau hinh');
 
   // ===== Nghi phep =====
@@ -1089,11 +1096,37 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   ok((await call('PUT', `/overtime/${ot.id}/decide`, { action: 'approve' }, U1)).s === 403, 'không tự duyệt đề nghị tăng ca');
   ok((await call('PUT', `/overtime/${ot.id}/decide`, { action: 'approve' }, U2)).d.status === 'Chờ HR', 'quản lý chuyển tăng ca sang HR');
   ok((await call('PUT', `/overtime/${ot.id}/decide`, { action: 'approve' }, A)).d.status === 'Đã duyệt', 'HR xác nhận tăng ca');
+  // Hệ số theo loại ngày: thứ Bảy 5/9 = 2.0; thêm lễ 14/9 (thứ Hai) = 3.0; ngày thường 15/9 = 1.5
+  ok((await call('POST', '/holidays', { date: overtimeDate(14), name: 'Ngày lễ kiểm thử' }, A)).s === 201, 'thêm ngày lễ cho kỳ tăng ca');
+  const otHoliday = await call('POST', '/overtime', { date: overtimeDate(14), hours: 3, reason: 'Trực lễ' }, U1);
+  ok(otHoliday.s === 201, 'tạo đề nghị tăng ca ngày lễ');
+  await call('PUT', `/overtime/${otHoliday.d.id}/decide`, { action: 'approve' }, U2);
+  ok((await call('PUT', `/overtime/${otHoliday.d.id}/decide`, { action: 'approve' }, A)).d.status === 'Đã duyệt', 'duyệt tăng ca ngày lễ');
+  const otWeekday = await call('POST', '/overtime', { date: overtimeDate(15), hours: 1.5, reason: 'Chạy tiến độ' }, U1);
+  ok(otWeekday.s === 201, 'tạo đề nghị tăng ca ngày thường');
+  await call('PUT', `/overtime/${otWeekday.d.id}/decide`, { action: 'approve' }, U2);
+  ok((await call('PUT', `/overtime/${otWeekday.d.id}/decide`, { action: 'approve' }, A)).d.status === 'Đã duyệt', 'duyệt tăng ca ngày thường');
+  const detailResponse = await fetch(`${process.env.LEAVE_SERVICE_URL}/internal/v1/overtime/approved-detail?month=${overtimeMonth}`, {
+    headers: { 'x-internal-service-token': process.env.INTERNAL_SERVICE_TOKEN },
+  });
+  const overtimeDetail = await detailResponse.json();
+  ok(detailResponse.status === 200 && overtimeDetail.filter((row) => row.employee_id === mine[0].id).length === 3
+    && overtimeDetail.every((row) => row.date && row.hours > 0), 'Leave trả chi tiết tăng ca đã duyệt theo ngày');
+  ok((await fetch(`${process.env.LEAVE_SERVICE_URL}/internal/v1/overtime/approved-detail?month=${overtimeMonth}`)).status === 401,
+    'chi tiết tăng ca yêu cầu token nội bộ');
   const otPeriod = (await call('POST', '/payroll/periods', { month: overtimeMonth }, A)).d;
   await call('POST', `/payroll/periods/${otPeriod.id}/calculate`, null, A);
   const otSlips = (await call('GET', `/payroll/periods/${otPeriod.id}/payslips`, null, A)).d.payslips;
   const otSlip = otSlips.find((x) => x.employee_code === anCode);
-  ok(otSlip.overtime_hours === 2 && otSlip.overtime_pay > 0 && otSlip.gross === otSlip.overtime_pay, 'giờ tăng ca được đưa vào phiếu lương');
+  // An: 20tr / 21 ngày công chuẩn (đã trừ lễ 14/9) / 8h = 119.047,62đ/h
+  // 2h thứ Bảy x2 + 3h lễ x3 + 1,5h ngày thường x1,5 = 1.815.476đ
+  ok(otSlip.overtime_hours === 6.5 && otSlip.overtime_pay === 1815476 && otSlip.gross === otSlip.overtime_pay,
+    'giờ tăng ca được nhân hệ số theo ngày thường/cuối tuần/ngày lễ');
+  const otAdvanceResponse = await fetch(`${process.env.PAYROLL_SERVICE_URL}/internal/v1/payroll/advance-summary?employee_id=${mine[0].id}&month=${overtimeMonth}&as_of=${overtimeDate(30)}`, {
+    headers: { 'x-internal-service-token': process.env.INTERNAL_SERVICE_TOKEN },
+  });
+  const otAdvance = await otAdvanceResponse.json();
+  ok(otAdvanceResponse.status === 200 && otAdvance.accrued_gross === 1815476, 'lương tạm tính dùng cùng hệ số tăng ca theo ngày');
 
   const historyAdmin = (await call('GET', `/history?employee_id=${mine[0].id}`, null, A)).d;
   ok(historyAdmin.some((x) => x.entity === 'salary' && x.changes['Lương cơ bản']), 'lưu lịch sử thay đổi lương');
