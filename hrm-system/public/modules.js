@@ -630,7 +630,7 @@ function salEdit(i) {
 /* ================= CẤU HÌNH ================= */
 var CFG = [
   ['Chấm công & nghỉ phép', [['work_start', 'Giờ bắt đầu làm việc (sau giờ này tính đi muộn)', 'time'], ['work_saturday', 'Thứ Bảy', 'select', [['0', 'Nghỉ'], ['1', 'Làm cả ngày']]], ['annual_leave_days', 'Số ngày phép năm', 'number'], ['office_ip_mode', 'Kiểm tra IP khi chấm công', 'select', [['off', 'Tắt'], ['warn', 'Cảnh báo nhưng vẫn cho chấm'], ['block', 'Chặn ngoài mạng văn phòng']]]]],
-  ['Tăng ca', [['overtime_rate', 'Hệ số tính tăng ca (mức mẫu, cần kiểm tra chính sách công ty)', 'number']]],
+  ['Tăng ca', [['ot_weekday_rate', 'Hệ số tăng ca ngày thường (1.5 = 150%)', 'number'], ['ot_weekend_rate', 'Hệ số tăng ca ngày nghỉ hằng tuần (Chủ nhật; thứ Bảy nếu công ty nghỉ thứ Bảy)', 'number'], ['ot_holiday_rate', 'Hệ số tăng ca ngày lễ, Tết', 'number'], ['overtime_rate', 'Hệ số tăng ca chung dự phòng (dùng khi chưa cấu hình hệ số theo loại ngày)', 'number']]],
   ['Bảo hiểm & thuế TNCN', [['bhxh_rate', 'BHXH người lao động đóng (%)', 'number'], ['bhyt_rate', 'BHYT người lao động đóng (%)', 'number'], ['bhtn_rate', 'BHTN người lao động đóng (%)', 'number'],
     ['cap_bhxh', 'Trần lương đóng BHXH, BHYT (VND)', 'number'], ['cap_bhtn', 'Trần lương đóng BHTN (VND)', 'number'], ['personal_deduction', 'Giảm trừ bản thân (VND/tháng)', 'number'], ['dependent_deduction', 'Giảm trừ mỗi người phụ thuộc (VND/tháng)', 'number'],
     ['tax_brackets', 'Biểu thuế lũy tiến: "thu nhập tính thuế đến mức:thuế suất %", cách nhau dấu ;, bậc cuối dùng *', 'text']]],

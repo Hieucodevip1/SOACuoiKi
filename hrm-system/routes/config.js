@@ -16,7 +16,8 @@ router.use(auth);
 /* ----- Cấu hình hệ thống (Admin/HR) ----- */
 const MONEY = ['cap_bhxh', 'cap_bhtn', 'personal_deduction', 'dependent_deduction'];
 const PERCENT = ['bhxh_rate', 'bhyt_rate', 'bhtn_rate'];
-const KEYS = ['work_start', 'work_saturday', 'annual_leave_days', 'overtime_rate', 'office_ip_mode', ...PERCENT, ...MONEY, 'tax_brackets'];
+const OVERTIME_DAY_RATES = ['ot_weekday_rate', 'ot_weekend_rate', 'ot_holiday_rate'];
+const KEYS = ['work_start', 'work_saturday', 'annual_leave_days', 'overtime_rate', ...OVERTIME_DAY_RATES, 'office_ip_mode', ...PERCENT, ...MONEY, 'tax_brackets'];
 
 router.get('/settings', need('admin', 'hr'), wrap(async (_req, res) => {
   const settings = await callConfigService('/internal/v1/settings');
@@ -79,6 +80,7 @@ router.put('/settings', need('admin', 'hr'), wrap(async (req, res) => {
     if (k === 'work_saturday' && !['0', '1'].includes(v)) return res.status(400).json({ error: 'Giá trị thứ Bảy không hợp lệ' });
     if (k === 'annual_leave_days' && !(Number(v) >= 0 && Number(v) <= 60)) return res.status(400).json({ error: 'Số ngày phép năm phải từ 0 đến 60' });
     if (k === 'overtime_rate' && !(Number(v) >= 1 && Number(v) <= 3)) return res.status(400).json({ error: 'Hệ số tăng ca phải từ 1 đến 3' });
+    if (OVERTIME_DAY_RATES.includes(k) && !(v !== '' && Number(v) >= 1 && Number(v) <= 5)) return res.status(400).json({ error: 'Hệ số tăng ca theo loại ngày phải từ 1 đến 5' });
     if (k === 'office_ip_mode' && !['off', 'warn', 'block'].includes(v)) return res.status(400).json({ error: 'Chế độ kiểm tra IP phải là off, warn hoặc block' });
     if (PERCENT.includes(k) && !(v !== '' && Number(v) >= 0 && Number(v) <= 100)) return res.status(400).json({ error: 'Tỷ lệ phải từ 0 đến 100 (%)' });
     if (MONEY.includes(k) && !(v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0)) return res.status(400).json({ error: 'Số tiền phải là số nguyên không âm' });

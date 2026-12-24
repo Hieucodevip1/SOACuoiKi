@@ -58,6 +58,12 @@ interface AttendanceDay {
   leave: { paid?: boolean; frac?: number } | null;
 }
 
+interface OvertimeDetailRow {
+  employee_id: number;
+  date: string;
+  hours: number;
+}
+
 interface AdvanceRequest {
   id: number;
   employee_id: number;
@@ -221,6 +227,50 @@ function calcPayslip(
     overtime_hours: overtimeHours,
     overtime_pay: overtimePay,
   };
+}
+
+function groupOvertimeByEmployee(rows: OvertimeDetailRow[]) {
+  const map = new Map<number, Array<{ date: string; hours: number }>>();
+  for (const row of rows) {
+    const employeeId = Number(row.employee_id);
+    const item = { date: String(row.date), hours: Number(row.hours) || 0 };
+    const list = map.get(employeeId);
+    if (list) list.push(item);
+    else map.set(employeeId, [item]);
+  }
+  return map;
+}
+
+export function overtimeRateFor(date: string, settings: Record<string, string>, holidays: Set<string>) {
+  const fallback = Number(settings.overtime_rate);
+  const safeFallback = Number.isFinite(fallback) && fallback > 0 ? fallback : 1.5;
+  const rateOf = (key: string) => {
+    const value = Number(settings[key]);
+    return Number.isFinite(value) && value > 0 ? value : safeFallback;
+  };
+  if (holidays.has(date)) return rateOf('ot_holiday_rate');
+  const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+  if (dow === 0 || (dow === 6 && settings.work_saturday !== '1')) return rateOf('ot_weekend_rate');
+  return rateOf('ot_weekday_rate');
+}
+
+export function calcOvertimePay(
+  baseSalary: number,
+  stdDays: number,
+  rows: Array<{ date: string; hours: number }>,
+  settings: Record<string, string>,
+  holidays: Set<string>,
+) {
+  const totalHours = round2(rows.reduce((sum, row) => sum + (Number(row.hours) || 0), 0));
+  if (!(baseSalary > 0) || !(stdDays > 0) || totalHours <= 0) return { hours: totalHours, pay: 0 };
+  const hourly = baseSalary / stdDays / 8;
+  let raw = 0;
+  for (const row of rows) {
+    const hours = Number(row.hours) || 0;
+    if (hours <= 0) continue;
+    raw += hourly * hours * overtimeRateFor(row.date, settings, holidays);
+  }
+  return { hours: totalHours, pay: Math.round(raw) };
 }
 
 @Injectable()
@@ -460,6 +510,7 @@ export class PayrollService implements OnModuleDestroy {
     const to = `${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, '0')}`;
     const cutoff = asOf < to ? asOf : to;
     const settingsPromise = this.dependency('/internal/v1/settings', 'config', 'CONFIG_SERVICE_TIMEOUT_MS');
+    const holidaysPromise = this.dependency(`/internal/v1/holidays?from=${from}&to=${to}`, 'config', 'CONFIG_SERVICE_TIMEOUT_MS');
     const attendanceRequest = salary
       ? callService('/internal/v1/summary/batch', {
         method: 'POST',
@@ -470,17 +521,22 @@ export class PayrollService implements OnModuleDestroy {
         body: { month, employees: [{ id: employee.id, start_date: employee.start_date || '' }] },
       })
       : Promise.resolve([]);
-    const [settingsValue, attendanceResult, overtimeResult] = await Promise.all([
+    const [settingsValue, holidaysValue, attendanceResult, overtimeResult] = await Promise.all([
       settingsPromise,
+      holidaysPromise,
       attendanceRequest,
       salary && cutoff >= from
-        ? this.dependency(`/internal/v1/overtime/approved-hours?month=${encodeURIComponent(month)}&to=${encodeURIComponent(cutoff)}`,
+        ? this.dependency(`/internal/v1/overtime/approved-detail?month=${encodeURIComponent(month)}&to=${encodeURIComponent(cutoff)}`,
           'leave', 'LEAVE_SERVICE_TIMEOUT_MS')
         : Promise.resolve([]),
     ]);
     if (!settingsValue || typeof settingsValue !== 'object' || Array.isArray(settingsValue)) {
       throw new Error('Config Service returned invalid settings');
     }
+    if (!Array.isArray(holidaysValue)) {
+      throw new Error('Config Service returned invalid holidays');
+    }
+    const holidays = new Set((holidaysValue as Array<{ date: string }>).map((holiday) => String(holiday.date)));
     const attendanceRows = attendanceResult as Array<{ employee_id: number; summary: Summary; days: AttendanceDay[] }>;
     const attendance = attendanceRows.find((row) => row.employee_id === employeeId);
     let creditedDays = 0;
@@ -495,12 +551,12 @@ export class PayrollService implements OnModuleDestroy {
     }
     creditedDays = round2(creditedDays);
     const stdDays = attendance ? attendance.summary.std_days : 0;
-    const overtimeRows = overtimeResult as Array<{ employee_id: number; hours: number }>;
-    const overtimeHours = overtimeRows.find((row) => row.employee_id === employeeId)?.hours || 0;
+    const overtimeRows = Array.isArray(overtimeResult) ? overtimeResult as OvertimeDetailRow[] : [];
+    const employeeOvertime = overtimeRows
+      .filter((row) => Number(row.employee_id) === employeeId)
+      .map((row) => ({ date: String(row.date), hours: Number(row.hours) || 0 }));
     const settings = settingsValue as Record<string, string>;
-    const overtimePay = salary && stdDays > 0
-      ? Math.round((salary.base_salary / stdDays / 8) * overtimeHours * Number(settings.overtime_rate || 1.5))
-      : 0;
+    const overtimePay = calcOvertimePay(salary ? salary.base_salary : 0, stdDays, employeeOvertime, settings, holidays).pay;
     const accruedGross = salary && salary.base_salary > 0 && stdDays > 0
       ? Math.round((salary.base_salary + salary.allowance) * Math.min(1, creditedDays / stdDays)) + overtimePay
       : 0;
@@ -597,6 +653,12 @@ export class PayrollService implements OnModuleDestroy {
       throw new Error('Config Service returned invalid payroll settings');
     }
     const settings = settingsValue as Record<string, string>;
+    const daysInMonth = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+    const monthEnd = `${month}-${String(daysInMonth).padStart(2, '0')}`;
+    const holidaysValue = await this.dependency(`/internal/v1/holidays?from=${month}-01&to=${monthEnd}`,
+      'config', 'CONFIG_SERVICE_TIMEOUT_MS');
+    if (!Array.isArray(holidaysValue)) throw new Error('Config Service returned invalid holidays');
+    const holidays = new Set((holidaysValue as Array<{ date: string }>).map((holiday) => String(holiday.date)));
     const attendanceSummaries: Array<{ employee_id: number; summary: Summary }> = [];
     for (let index = 0; index < active.length; index += 100) {
       const batch = active.slice(index, index + 100);
@@ -610,8 +672,10 @@ export class PayrollService implements OnModuleDestroy {
       }) as Array<{ employee_id: number; summary: Summary }>;
       attendanceSummaries.push(...summaries);
     }
-    const overtimeRows = await this.dependency(`/internal/v1/overtime/approved-hours?month=${encodeURIComponent(month)}`,
-      'leave', 'LEAVE_SERVICE_TIMEOUT_MS') as Array<{ employee_id: number; hours: number }>;
+    const overtimeRows = await this.dependency(`/internal/v1/overtime/approved-detail?month=${encodeURIComponent(month)}`,
+      'leave', 'LEAVE_SERVICE_TIMEOUT_MS');
+    if (!Array.isArray(overtimeRows)) throw new Error('Leave Service returned invalid overtime detail');
+    const overtimeByEmployee = groupOvertimeByEmployee(overtimeRows as OvertimeDetailRow[]);
     const salaryRows = this.db.prepare('SELECT * FROM employee_salary').all() as unknown as Salary[];
     const salaries = new Map(salaryRows.map((salary) => [salary.employee_id, salary]));
     const adjustmentRows = this.db.prepare(`SELECT employee_id, type, SUM(amount) amount
@@ -625,7 +689,6 @@ export class PayrollService implements OnModuleDestroy {
       adjustments.set(row.employee_id, current);
     });
     const attendanceById = new Map(attendanceSummaries.map((summary) => [summary.employee_id, summary.summary]));
-    const overtimeById = new Map(overtimeRows.map((row) => [row.employee_id, row.hours]));
     const skipped: string[] = [];
     const negative: string[] = [];
     const slips: PayslipInput[] = [];
@@ -637,12 +700,10 @@ export class PayrollService implements OnModuleDestroy {
       }
       const summary = attendanceById.get(employee.id);
       if (!summary) throw new Error(`Attendance Service omitted employee ${employee.id} from payroll summary`);
-      const overtimeHours = overtimeById.get(employee.id) || 0;
-      const overtimePay = summary.std_days > 0
-        ? Math.round((salary.base_salary / summary.std_days / 8) * overtimeHours * Number(settings.overtime_rate || 1.5))
-        : 0;
+      const overtime = calcOvertimePay(salary.base_salary, summary.std_days,
+        overtimeByEmployee.get(employee.id) || [], settings, holidays);
       const calculated = calcPayslip(salary, summary, settings, adjustments.get(employee.id) || {},
-        { hours: overtimeHours, pay: overtimePay });
+        { hours: overtime.hours, pay: overtime.pay });
       if (calculated.net < 0) negative.push(`${employee.code} - ${employee.name}`);
       slips.push({
         period_id: periodId,
@@ -677,7 +738,7 @@ export class PayrollService implements OnModuleDestroy {
         slip.taxable, slip.tax, slip.net, slip.bonus, slip.penalty, slip.advance, slip.overtime_hours, slip.overtime_pay,
       ));
     });
-    const end = `${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, '0')}`;
+    const end = monthEnd;
     return {
       count: slips.length,
       skipped,

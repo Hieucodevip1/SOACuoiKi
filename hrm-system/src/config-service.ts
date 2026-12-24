@@ -27,6 +27,9 @@ const DEFAULT_SETTINGS = {
   work_saturday: '0',
   annual_leave_days: '12',
   overtime_rate: '1.5',
+  ot_weekday_rate: '1.5',
+  ot_weekend_rate: '2',
+  ot_holiday_rate: '3',
   bhxh_rate: '8',
   bhyt_rate: '1.5',
   bhtn_rate: '1',
@@ -43,6 +46,7 @@ const DEFAULT_SETTINGS = {
 const SETTINGS_KEYS = new Set(Object.keys(DEFAULT_SETTINGS));
 const MONEY_KEYS = new Set(['cap_bhxh', 'cap_bhtn', 'personal_deduction', 'dependent_deduction']);
 const PERCENT_KEYS = new Set(['bhxh_rate', 'bhyt_rate', 'bhtn_rate']);
+const OVERTIME_DAY_RATE_KEYS = new Set(['ot_weekday_rate', 'ot_weekend_rate', 'ot_holiday_rate']);
 
 function normalizeIp(value: string) {
   let ip = String(value || '').trim();
@@ -139,6 +143,9 @@ export class ConfigService implements OnModuleDestroy {
       }
       if (key === 'overtime_rate' && !(Number(value) >= 1 && Number(value) <= 3)) {
         throw new BadRequestException('Hệ số tăng ca phải từ 1 đến 3');
+      }
+      if (OVERTIME_DAY_RATE_KEYS.has(key) && !(value !== '' && Number(value) >= 1 && Number(value) <= 5)) {
+        throw new BadRequestException('Hệ số tăng ca theo loại ngày phải từ 1 đến 5');
       }
       if (PERCENT_KEYS.has(key) && !(value !== '' && Number(value) >= 0 && Number(value) <= 100)) {
         throw new BadRequestException('Tỷ lệ phải từ 0 đến 100 (%)');
