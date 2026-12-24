@@ -4,7 +4,7 @@ function callIdentityService(path, options = {}) {
   return callService(path, {
     ...options,
     baseUrl: process.env.IDENTITY_SERVICE_URL || 'http://127.0.0.1:3001',
-    timeoutEnv: 'IDENTITY_SERVICE_TIMEOUT_MS',
+    timeoutEnv: options.timeoutEnv || 'IDENTITY_SERVICE_TIMEOUT_MS',
     serviceName: 'Identity Service',
     passThrough4xx: true,
     passThrough401: path === '/internal/v1/auth/login'

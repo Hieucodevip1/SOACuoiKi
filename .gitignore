@@ -1,2 +1,6 @@
 node_modules/
 .env
+.workbuddy-ai/
+.Phân_tích_thiết_kế_SOA_HRM.ref/
+Thumbs.db
+.DS_Store

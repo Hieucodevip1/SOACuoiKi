@@ -376,8 +376,8 @@ async function kioskPunch() {
   catch (e) { fail(e); }
 }
 function attEdit(id, date, ci, co) {
-  modal('Sửa công ngày ' + dmy(date) + '/' + date.slice(0, 4), [['check_in', 'Giờ vào', 'time'], ['check_out', 'Giờ ra', 'time'], ['note', 'Ghi chú']], { check_in: ci, check_out: co }, async function (v) {
-    await api('/attendance', 'PUT', { employee_id: id, date: date, check_in: v.check_in, check_out: v.check_out, note: v.note });
+  modal('Sửa công ngày ' + dmy(date) + '/' + date.slice(0, 4), [['check_in', 'Giờ vào', 'time'], ['check_out', 'Giờ ra', 'time'], ['note', 'Ghi chú'], ['reason', 'Lý do sửa công (bắt buộc)', 'area']], { check_in: ci, check_out: co }, async function (v) {
+    await api('/attendance', 'PUT', { employee_id: id, date: date, check_in: v.check_in, check_out: v.check_out, note: v.note, reason: v.reason });
   }, '<p class="mut">Để trống cả giờ vào và giờ ra để xóa dữ liệu ngày này.</p>');
 }
 function attManualReq() {
