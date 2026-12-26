@@ -233,6 +233,7 @@ async function getEmployeeHistory(user, args = {}) {
 }
 
 async function getPendingLeaveOverview(user) {
+  requireRole(user, ['admin', 'hr', 'manager'], 'Bạn không có quyền xem đơn nghỉ phép của nhân viên khác');
   const employees = await employeeQuery({}, user);
   const requests = employees.length ? await requestsForEmployees(employees.map((employee) => employee.id)) : [];
   const employeeById = new Map(employees.map((employee) => [Number(employee.id), employee]));

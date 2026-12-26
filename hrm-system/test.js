@@ -1299,6 +1299,8 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   const assistantSpending = await call('POST', '/assistant/chat', { message: 'nên tiêu tiền thế nào' }, U1);
   ok(assistantSpending.s === 200 && assistantSpending.d.tool === 'small_talk'
     && assistantSpending.d.message.includes('không tư vấn chi tiêu'), 'tro ly tu choi khuyen nghi chi tieu ngoai pham vi HR');
+  const assistantPendingLeaveEmployee = await call('POST', '/assistant/chat', { message: 'Có đơn nghỉ phép nào đang chờ duyệt không?' }, U1);
+  ok(assistantPendingLeaveEmployee.s === 403, 'nhan vien khong xem duoc don nghi phep cho duyet cua nguoi khac');
   ok((await call('POST', '/attendance/check-in', { kiosk: true, trust_score: 100 }, U1)).s === 403, 'kiosk yeu cau proof du trust_score client gui');
   const proofIdentity = { userId: 7, employeeId: 9, action: 'check-in' };
   const singleUseProof = kioskProof.issue(proofIdentity);
