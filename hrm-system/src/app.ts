@@ -683,6 +683,8 @@ export async function createApp() {
   await migrateLeaveData();
   await migrateAttendanceData();
   await migratePayrollData();
+  const { ensureRichOrgCatalog } = require('../org-catalog') as { ensureRichOrgCatalog: () => Promise<unknown> };
+  await ensureRichOrgCatalog();
   const { refreshConfigCache, startConfigCacheRefresh } = require('../config-cache') as {
     refreshConfigCache: () => Promise<void>;
     startConfigCacheRefresh: () => void;

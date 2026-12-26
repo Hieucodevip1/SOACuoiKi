@@ -24,6 +24,7 @@ import {
 
 const DEFAULT_SETTINGS = {
   work_start: '08:30',
+  late_grace_minutes: '2',
   work_saturday: '0',
   annual_leave_days: '12',
   overtime_rate: '1.5',
@@ -39,9 +40,16 @@ const DEFAULT_SETTINGS = {
   dependent_deduction: '6200000',
   tax_brackets: '10000000:5;30000000:10;60000000:20;100000000:30;*:35',
   office_ip_mode: 'off',
+  overtime_mode: 'require_approval',
+  ot_min_minutes: '30',
   attendance_mode: 'face_required',
   attendance_emergency_reason: '',
   attendance_emergency_until: '',
+  payroll_auto_draft_enabled: '1',
+  payroll_auto_draft_time: '00:30',
+  payroll_auto_lock_enabled: '1',
+  payroll_auto_lock_day: '3',
+  payroll_auto_lock_time: '08:00',
 };
 const SETTINGS_KEYS = new Set(Object.keys(DEFAULT_SETTINGS));
 const MONEY_KEYS = new Set(['cap_bhxh', 'cap_bhtn', 'personal_deduction', 'dependent_deduction']);
@@ -132,11 +140,29 @@ export class ConfigService implements OnModuleDestroy {
       if (key === 'work_start' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
         throw new BadRequestException('Giờ bắt đầu làm việc không hợp lệ (HH:MM)');
       }
+      if ((key === 'payroll_auto_draft_time' || key === 'payroll_auto_lock_time') && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+        throw new BadRequestException('Giờ tự động tính/chốt lương không hợp lệ (HH:MM)');
+      }
+      if ((key === 'payroll_auto_draft_enabled' || key === 'payroll_auto_lock_enabled') && !['0', '1'].includes(value)) {
+        throw new BadRequestException('Công tắc tự động lương phải là Bật (1) hoặc Tắt (0)');
+      }
+      if (key === 'payroll_auto_lock_day' && !(Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 28)) {
+        throw new BadRequestException('Ngày tự động chốt lương phải là số nguyên từ 1 đến 28');
+      }
       if (key === 'work_saturday' && !['0', '1'].includes(value)) {
         throw new BadRequestException('Giá trị thứ Bảy không hợp lệ');
       }
       if (key === 'office_ip_mode' && !['off', 'warn', 'block'].includes(value)) {
         throw new BadRequestException('Chế độ kiểm tra IP phải là off, warn hoặc block');
+      }
+      if (key === 'overtime_mode' && !['require_approval', 'auto_from_scan'].includes(value)) {
+        throw new BadRequestException('Chế độ tăng ca phải là require_approval hoặc auto_from_scan');
+      }
+      if (key === 'ot_min_minutes' && !(Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 180)) {
+        throw new BadRequestException('Số phút tăng ca tối thiểu phải từ 0 đến 180');
+      }
+      if (key === 'late_grace_minutes' && !(Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 30)) {
+        throw new BadRequestException('Số phút miễn trễ phải từ 0 đến 30');
       }
       if (key === 'annual_leave_days' && !(Number(value) >= 0 && Number(value) <= 60)) {
         throw new BadRequestException('Số ngày phép năm phải từ 0 đến 60');

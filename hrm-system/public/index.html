@@ -467,12 +467,39 @@ tr:hover td{background:color-mix(in srgb,var(--pri) 3%,transparent)}
 .payroll-card .pay-month{font-size:12px;font-weight:500}
 @media(prefers-reduced-motion:reduce){.payroll-card .pay-bar{animation:none;transition:none}}
 @media(max-width:700px){.payroll-card h2{align-items:flex-start;flex-direction:column;gap:6px}.payroll-frame{grid-template-columns:48px 1fr}.payroll-yaxis{height:300px;font-size:11px}.payroll-caption{justify-content:flex-start;flex-wrap:wrap}}
+/* Tab Quét khuôn mặt trong HRM */
+.kf{position:relative;width:100%;max-width:520px;aspect-ratio:4/3;border-radius:18px;overflow:hidden;background:#0e2233;border:2px solid var(--bd)}
+.kf video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.kf .kh{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#E2F2FC;padding:20px;background:rgba(9,26,38,.72);text-align:center;font-size:14px}
+.kf .kh.hide{display:none}
+.kf.scanning{border-color:var(--pri)}.kf.ok{border-color:var(--ok)}.kf.bad{border-color:var(--bad)}
+.ekyc{position:absolute;inset:0;pointer-events:none}
+.ekyc-svg{width:100%;height:100%;display:block}
+.ekyc-tip{position:absolute;top:12px;left:50%;transform:translateX(-50%);max-width:94%;padding:8px 15px;border-radius:999px;background:rgba(9,30,48,.9);color:#fff;font-size:13px;font-weight:600;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.28);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ekyc-tip.ok{background:rgba(21,128,61,.94)}
+.ekyc-tip.warn{background:rgba(180,83,9,.94)}
+.ekyc-scan{position:absolute;left:28%;width:44%;height:3px;border-radius:3px;background:linear-gradient(90deg,transparent,#38bdf8,transparent);box-shadow:0 0 14px #38bdf8;animation:ekycScanMove 1.8s ease-in-out infinite;display:none}
+.kf.scanning .ekyc-scan{display:block}
+#kEkycRing{transition:stroke-dashoffset .6s linear}
+@keyframes ekycScanMove{0%,100%{top:24%}50%{top:74%}}
+.kst{margin-top:12px;font-weight:600;min-height:24px}
+.kst.ok{color:var(--ok)}.kst.bad{color:var(--bad)}.kst.mut{color:var(--mut)}
+.kres{margin-top:10px;padding:12px 16px;border-radius:14px;display:none;text-align:left}
+.kres.show{display:block}
+.kres.ok{background:var(--okb);color:var(--ok)}.kres.bad{background:var(--badb);color:var(--bad)}.kres.wa{background:var(--wab);color:var(--wa)}
+.kres .name{font-size:18px;font-weight:700;display:block}
+.kres .meta{font-size:13px;opacity:.95}
+.kconsent{display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:13px;font-weight:400;color:var(--tx);cursor:pointer}
+.kconsent input{width:auto;margin-top:3px;flex:none}
+.kwrap{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start}
+.kwrap>div{flex:1 1 300px;min-width:260px}
 </style></head><body>
 <div id="app"></div><div id="m"></div><div class="toast-root" id="toast-root" aria-live="polite"></div><div id="ai-widget" class="ai-widget" aria-live="polite"><button class="ai-orb" onclick="toggleAssistant()" aria-label="Mở trợ lý AI" title="Mình có thể giúp gì cho bạn?"><span aria-hidden="true">🤖</span><span class="ai-badge">1</span></button><section id="ai-panel" class="ai-panel" hidden><div class="ai-panel-head"><span class="ai-face" aria-hidden="true">🤖</span><span><strong>Bạn AI HR</strong><small>Luôn sẵn sàng hỗ trợ bạn</small></span><button class="ai-close" onclick="toggleAssistant(false)" aria-label="Đóng trợ lý">×</button></div><div id="assistantLog" class="ai-log"><p><b>Bạn AI:</b> Chào bạn! Mình có thể giúp tra cứu ngày công, phép năm và phiếu lương.</p></div><div class="ai-suggest"><button onclick="askAssistant('Tháng này tôi làm bao nhiêu ngày?')">Ngày công</button><button onclick="askAssistant('Năm nay tôi còn bao nhiêu ngày phép?')">Phép năm</button><button onclick="askAssistant('Giải thích phiếu lương tháng này')">Phiếu lương</button></div><form class="ai-form" onsubmit="sendAssistant();return false"><input id="assistantInput" placeholder="Hỏi mình điều gì đó..." autocomplete="off"><button class="btn" type="submit">Gửi</button></form></section></div>
 <script src="ui.js"></script>
+<script src="face-scan.js"></script>
 <script src="modules.js"></script>
 <script>
-var TOKEN=null,me=null,view='dash',q='',fd='',depts=[],poss=[],assistantHistory=[],ROLES={admin:'Admin',hr:'HR',manager:'Quản lý',employee:'Nhân viên'};
+var TOKEN=null,me=null,view='dash',q='',fd='',depts=[],poss=[],shifts=[],posGrades=[],assistantHistory=[],ROLES={admin:'Admin',hr:'HR',manager:'Quản lý',employee:'Nhân viên'};
 try{TOKEN=localStorage.getItem('hrm_token')}catch(e){}
 var $=function(id){return document.getElementById(id)};
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
@@ -545,7 +572,8 @@ function authUI(mode,msg,ok){var reg=mode==='reg'&&regOpen;
  (reg?'<label>Nhập lại mật khẩu</label><input id="a_p2" type="password" autocomplete="new-password">':'')+
  (msg?'<div class="'+(ok?'okm':'err')+'">'+esc(msg)+'</div>':'')+
  '<div style="margin-top:18px"><button class="btn" style="width:100%;padding:12px" onclick="'+(reg?'doReg()':'doLogin()')+'">'+(reg?'Tạo tài khoản':'Đăng nhập')+'</button></div>'+
- '<p class="mut" style="text-align:center;margin:16px 0 0">'+(reg?'Đã có tài khoản? <a href="#" onclick="authUI(\'login\');return false">Đăng nhập</a>':(regOpen?'Hệ thống chưa có tài khoản nào. <a href="#" onclick="authUI(\'reg\');return false">Tạo tài khoản Admin đầu tiên</a>':'Chưa có tài khoản? Liên hệ Admin hoặc HR để được cấp.')+'<br><a href="#" onclick="forgotPasswordUI();return false">Quên mật khẩu?</a>')+'</p></div></div></div>';
+ '<p class="mut" style="text-align:center;margin:16px 0 0">'+(reg?'Đã có tài khoản? <a href="#" onclick="authUI(\'login\');return false">Đăng nhập</a>':(regOpen?'Hệ thống chưa có tài khoản nào. <a href="#" onclick="authUI(\'reg\');return false">Tạo tài khoản Admin đầu tiên</a>':'Chưa có tài khoản? Liên hệ Admin hoặc HR để được cấp.')+'<br><a href="#" onclick="forgotPasswordUI();return false">Quên mật khẩu?</a>')+'</p>'+
+ (reg?'':'<a href="/kiosk.html" class="btn g" style="display:block;width:100%;margin-top:14px;padding:11px;text-align:center;text-decoration:none">Mở Kiosk quét khuôn mặt (không cần đăng nhập)</a>')+'</div></div></div>';
  $('a_e').focus();
  $('app').onkeydown=function(e){if(e.key==='Enter')(reg?doReg:doLogin)()}}
 async function doReg(){
@@ -622,6 +650,7 @@ function sidebarToggle(){
  try{localStorage.setItem('hrm_sidebar_collapsed',collapsed?'1':'0')}catch(e){}
 }
 async function render(){
+ if(typeof hrmKioskStop==='function')hrmKioskStop();
  var labels={dash:'Tổng quan',att:'Chấm công',kiosk:'Quét khuôn mặt',leave:'Nghỉ phép',overtime:'Tăng ca',pay:mng()?'Bảng lương':'Phiếu lương',assistant:'Trợ lý HR',reports:'Báo cáo',alerts:'Cảnh báo',notifications:'Thông báo',emps:me.role==='employee'?'Hồ sơ của tôi':'Nhân viên',org:'Cơ cấu tổ chức',cfg:'Cấu hình',users:'Tài khoản',logs:'Nhật ký thao tác'};
  var tabs=allowedViews(me.role).map(function(key){return[key,labels[key]]});
  var navGroups=[['Nghiệp vụ',['dash','att','kiosk','leave','overtime','pay','emps']],['Quản trị',['reports','alerts','org','cfg','users','logs']]];
@@ -639,7 +668,7 @@ async function render(){
  '<div class="ct"><div class="mbar"><button class="mb" onclick="navToggle(true)" aria-label="Mở menu">'+ico('menu')+'</button>'+brand()+'</div>'+ 
  '<div class="main">'+(view==='dash'?'':'<div class="topbar"><button class="notify-bell" id="notifyBell" onclick="go(\'notifications\')" aria-label="Mở thông báo" title="Thông báo">'+ico('bell')+'</button></div>')+'<div id="ph">'+(view==='dash'?'':'<div class="ph"><h1>'+cur[1]+'</h1></div>')+'</div><div id="v"><p class="mut">Đang tải...</p></div></div></div>';
  renderAssistantWidget();
- try{[depts,poss]=await Promise.all([api('/departments'),api('/positions')]);await({dash:vDash,att:vAtt,	kiosk:vKiosk,leave:vLeave,overtime:vOvertime,pay:vPay,assistant:vAssistant,reports:vReports,alerts:vAlerts,notifications:vNotifications,cfg:vCfg,emps:vEmps,profile:vProfile,org:vOrg,users:vUsers,logs:vLogs})[view]();refreshNotificationBell()}
+ try{[depts,poss,shifts,posGrades]=await Promise.all([api('/departments'),api('/positions'),api('/attendance/shifts').then(function(d){return d.shifts||[]}).catch(function(){return[]}),api('/payroll/position-allowances').catch(function(){return[]})]);await({dash:vDash,att:vAtt,	kiosk:vKiosk,leave:vLeave,overtime:vOvertime,pay:vPay,assistant:vAssistant,reports:vReports,alerts:vAlerts,notifications:vNotifications,cfg:vCfg,emps:vEmps,profile:vProfile,org:vOrg,users:vUsers,logs:vLogs})[view]();refreshNotificationBell()}
  catch(e){if(e.message!=='401')$('v').innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
 function navToggle(o){var a=$('sb'),b=$('scrim');if(a)a.classList.toggle('open',o);if(b)b.classList.toggle('open',o)}
 async function refreshNotificationBell(){
@@ -743,13 +772,52 @@ var h='<table><tr><th>Mã</th><th>Nhân viên</th><th>SĐT</th><th>Phòng ban</t
 function opts(l,z){return [['',z]].concat(l.map(function(i){return [i.id,i.name]}))}
 function empForm(id){
  var e=id?emps.find(function(x){return x.id===id}):{code:'',status:'Thử việc'},full=mng(),dis=!full;
- modal(id?'Sửa hồ sơ':'Thêm nhân viên',[['code','Mã nhân viên','text',0,dis],['name','Họ tên','text',0,dis],['email','Email','email',0,dis||!!id],['phone','Số điện thoại'],
+ var fields=[['code','Mã nhân viên','text',0,dis],['name','Họ tên','text',0,dis],['email','Email','email',0,dis||!!id],['phone','Số điện thoại'],
   ['department_id','Phòng ban','select',opts(depts,'-- Chọn --'),dis],['position_id','Chức danh','select',opts(poss,'-- Chọn --'),dis],
-  ['status','Trạng thái','select',['Thử việc','Chính thức','Nghỉ việc','Chờ cập nhật'].map(function(s){return [s,s]}),dis],['start_date','Ngày vào làm','date',0,dis]],e,async function(v){
+  ['status','Trạng thái','select',['Thử việc','Chính thức','Nghỉ việc','Chờ cập nhật'].map(function(s){return [s,s]}),dis],['start_date','Ngày vào làm','date',0,dis]];
+ var vals=Object.assign({},e);
+ if(!id){
+  var hcShift=shifts.filter(function(s){return s.code==='HC'})[0]||shifts[0];
+  if(hcShift){fields.push(['default_shift_id','Ca mặc định','select',shifts.map(function(s){return [s.id,s.name+' ('+s.start_time+'–'+s.end_time+')']}),dis]);vals.default_shift_id=hcShift.id}
+  var grade=posGrades.filter(function(g){return +g.position_id===+vals.position_id})[0]||posGrades.slice().sort(function(a,b){return (+a.base_salary||0)-(+b.base_salary||0)})[0];
+  vals.auto_salary='1';
+  fields.push(['auto_salary','Tự động set lương theo chức danh','select',[['1','Có — tự điền lương theo chức danh'],['0','Không — nhập tay hoặc để trống']],dis]);
+  vals.base_salary=grade?(grade.base_salary||0):0;
+  vals.allowance=grade?(grade.allowance||0):0;
+  vals.exempt_allowance=grade?(grade.exempt_allowance||0):0;
+  fields.push(['base_salary','Lương cơ bản (sửa được)','number',0,dis]);
+  fields.push(['allowance','Phụ cấp','number',0,dis]);
+  fields.push(['exempt_allowance','Trong đó phụ cấp miễn thuế','number',0,dis]);
+  fields.push(['create_account','Cấp tài khoản đăng nhập','select',[['1','Có — tạo tài khoản & gửi email đặt mật khẩu'],['0','Không — chỉ tạo hồ sơ nhân viên']],dis]);vals.create_account='1';
+  if(me&&me.role==='admin'){fields.push(['account_role','Vai trò tài khoản','select',[['employee','Nhân viên'],['manager','Quản lý'],['hr','HR']],dis]);vals.account_role='employee'}
+ }
+ modal(id?'Sửa hồ sơ':'Thêm nhân viên',fields,vals,async function(v){
   v.department_id=v.department_id?+v.department_id:null;v.position_id=v.position_id?+v.position_id:null;
-  if(id)await api('/employees/'+id,'PUT',full?v:{phone:v.phone});else await api('/employees','POST',v)})}
+  if(id){await api('/employees/'+id,'PUT',full?v:{phone:v.phone});return}
+  var payload=Object.assign({},v,{create_account:v.create_account!=='0',auto_salary:v.auto_salary!=='0',default_shift_id:v.default_shift_id?+v.default_shift_id:null,
+   base_salary:v.base_salary===''?null:+v.base_salary,allowance:v.allowance===''?0:+v.allowance,exempt_allowance:v.exempt_allowance===''?0:+v.exempt_allowance});
+  var r=await api('/employees','POST',payload);
+  render();
+  var a=r.account||{};
+  if(!a.created)return '+'+((a.message)||'Đã tạo nhân viên. Bạn có thể cấp tài khoản đăng nhập tại mục Người dùng.');
+  var msg='Đã tạo nhân viên và cấp tài khoản đăng nhập cho '+v.email+'. ';
+  if(a.email_sent)msg+='Email hướng dẫn đặt mật khẩu đã được gửi tới '+v.email+' (liên kết có hiệu lực 30 phút).';
+  else msg+='Chưa gửi được email'+(a.email_error?' ('+a.email_error+')':'')+' — hãy đưa mật khẩu tạm dưới đây trực tiếp cho nhân viên.';
+  if(a.temporary_password)msg+=' Mật khẩu tạm (chỉ hiện một lần): '+a.temporary_password;
+  return '+'+msg;
+ });
+ if(!id){
+  var psel=$('f_position_id'),asel=$('f_auto_salary');
+  var fillGrade=function(){var g=posGrades.filter(function(x){return +x.position_id===+(psel?psel.value:0)})[0]||posGrades.slice().sort(function(a,b){return (+a.base_salary||0)-(+b.base_salary||0)})[0];if(!g)return;['base_salary','allowance','exempt_allowance'].forEach(function(k){var el=$('f_'+k);if(el)el.value=g[k]||0})};
+  var clearSalary=function(){['base_salary','allowance','exempt_allowance'].forEach(function(k){var el=$('f_'+k);if(el)el.value=''})};
+  if(asel)asel.onchange=function(){if(asel.value==='1')fillGrade();else clearSalary()};
+  if(psel)psel.onchange=function(){if(!asel||asel.value==='1')fillGrade();var rs=$('f_account_role');if(rs){var pn=poss.filter(function(p){return +p.id===+(psel?psel.value:0)})[0];rs.value=suggestRoleForPosition(pn?pn.name:'')}};
+ }
+}
+
 function empDel(id){var e=emps.find(function(x){return x.id===id});
- modal('Xóa nhân viên',[],{},async function(){await api('/employees/'+id,'DELETE')},'<p>Xóa hồ sơ <b>'+esc(e.name)+'</b>? Thao tác không hoàn tác được.</p>','Xóa hồ sơ')}
+ modal('Xóa nhân viên',[['delete_account','Tài khoản đăng nhập liên kết','select',[['1','Có — xóa luôn tài khoản đăng nhập'],['0','Không — chỉ xóa hồ sơ nhân viên']]]],{delete_account:'1'},async function(v){await api('/employees/'+id+'?delete_account='+encodeURIComponent(v.delete_account),'DELETE')},
+ '<p>Xóa hồ sơ <b>'+esc(e.name)+'</b> ('+esc(e.code)+')?</p><p class="mut">Mẫu khuôn mặt và cấu hình lương (nếu chưa phát sinh phiếu/công) của nhân viên cũng được dọn sạch để khuôn mặt này có thể đăng ký lại trên tài khoản mới. Hệ thống không tự xóa tài khoản bạn đang đăng nhập.</p>','Xóa hồ sơ')}
 function impForm(){
  modal('Import nhân viên từ CSV',[['csv','Dán dữ liệu, mỗi dòng một người','area']],{},async function(v){
   var r=await api('/employees/import','POST',{csv:v.csv});
@@ -758,31 +826,137 @@ function impForm(){
 
 /* ORG */
 function vOrg(){
- function box(t,l,key){return '<div class="card"><h2>'+t+'</h2>'+l.map(function(i){return '<div class="li"><span>'+esc(i.name)+'</span><button class="btn r s" onclick="orgDel(\''+key+'\','+i.id+')">Xóa</button></div>'}).join('')+
-  '<div class="bar" style="margin:10px 0 0"><input id="n_'+key+'" placeholder="Tên mới"><button class="btn" onclick="orgAdd(\''+key+'\')">Thêm</button></div></div>'}
+ function box(t,l,key){return '<div class="card"><h2>'+t+'</h2>'+l.map(function(i){
+  var extra='';
+  if(key==='positions'){var g=posGrades.filter(function(x){return +x.position_id===+i.id})[0];extra='<small class="mut" style="display:block">'+(g&&g.base_salary?'Lương cơ bản mặc định: '+Number(g.base_salary).toLocaleString('vi-VN')+'đ':'Chưa đặt lương mặc định — đặt ở Bảng lương')+'</small>'}
+  return '<div class="li"><span>'+esc(i.name)+extra+'</span><button class="btn r s" onclick="orgDel(\''+key+'\','+i.id+')">Xóa</button></div>'}).join('')+
+  '<div class="bar" style="margin:10px 0 0"><input id="n_'+key+'" placeholder="Tên mới">'+(key==='positions'?'<input id="n_pos_base_salary" type="number" min="0" step="100000" placeholder="Lương CB gợi ý (tùy chọn)" style="max-width:200px">':'')+'<button class="btn" onclick="orgAdd(\''+key+'\')">Thêm</button></div></div>'}
  $('v').innerHTML='<div class="grid">'+box('Phòng ban',depts,'departments')+box('Chức danh',poss,'positions')+'</div>'}
-async function orgAdd(k){var n=$('n_'+k).value.trim();if(!n)return;try{await api('/'+k,'POST',{name:n});render()}catch(e){fail(e)}}
+async function orgAdd(k){var n=$('n_'+k).value.trim();if(!n)return;try{var body={name:n};if(k==='positions'){var bs=$('n_pos_base_salary');if(bs&&bs.value!=='')body.base_salary=+bs.value}await api('/'+k,'POST',body);render()}catch(e){fail(e)}}
 async function orgDel(k,id){try{await api('/'+k+'/'+id,'DELETE');render()}catch(e){fail(e)}}
 
 /* USERS */
+function suggestRoleForPosition(posName){
+ var s=String(posName||'').toLowerCase();
+ return /giám đốc|giam doc|trưởng phòng|truong phong|phó phòng|pho phong|trưởng nhóm|truong nhom|trưởng bộ phận|quản lý|quan ly/.test(s)?'manager':'employee';
+}
+function toggleModalFields(keys,show){
+ keys.forEach(function(k){var el=$('f_'+k);if(!el)return;el.style.display=show?'':'none';var lb=el.previousElementSibling;if(lb&&lb.tagName==='LABEL')lb.style.display=show?'':'none'});
+}
+function nextEmpCodeFrom(list){
+ var max=0;(list||[]).forEach(function(e){var m=/^NV(\d+)$/i.exec(String(e.code||''));if(m)max=Math.max(max,+m[1])});
+ var code;do{max++;code='NV'+String(max).padStart(3,'0')}while((list||[]).some(function(e){return String(e.code).toUpperCase()===code}));return code;
+}
+function lockModalOkAfterResult(){
+ setTimeout(function(){var b=$('mok');if(b){b.disabled=false;b.textContent='Đóng';b.onclick=function(){closeM()}}},20);
+}
+function salaryFieldsForNew(){
+ var hcShift=shifts.filter(function(s){return s.code==='HC'})[0]||shifts[0];
+ var fields=[['start_date','Ngày vào làm','date']];
+ if(shifts.length)fields.push(['default_shift_id','Ca mặc định','select',shifts.map(function(s){return [s.id,s.name+' ('+s.start_time+'–'+s.end_time+')']})]);
+ fields.push(['auto_salary','Tự động set lương theo chức danh','select',[['1','Có — tự điền lương theo chức danh'],['0','Không — nhập tay hoặc để trống']]]);
+ fields.push(['base_salary','Lương cơ bản (sửa được)','number'],['allowance','Phụ cấp','number'],['exempt_allowance','Trong đó phụ cấp miễn thuế','number']);
+ return {fields:fields,vals:{default_shift_id:hcShift?hcShift.id:'',auto_salary:'1'}};
+}
+function wireSalaryAndRoleSuggestion(onPositionPicked){
+ var psel=$('f_position_id'),asel=$('f_auto_salary');
+ var fillGrade=function(){var g=posGrades.filter(function(x){return +x.position_id===+(psel?psel.value:0)})[0];if(!g)return;['base_salary','allowance','exempt_allowance'].forEach(function(k){var el=$('f_'+k);if(el)el.value=g[k]||0})};
+ var clearSalary=function(){['base_salary','allowance','exempt_allowance'].forEach(function(k){var el=$('f_'+k);if(el)el.value=''})};
+ if(asel)asel.onchange=function(){if(asel.value==='1')fillGrade();else clearSalary()};
+ if(psel)psel.onchange=function(){
+  if(!asel||asel.value==='1')fillGrade();
+  var pn=poss.filter(function(p){return +p.id===+(psel?psel.value:0)})[0];
+  var rs=$('f_role');if(rs&&pn)rs.value=suggestRoleForPosition(pn.name);
+  if(onPositionPicked)onPositionPicked(pn);
+ };
+ fillGrade();
+}
+var lastAdminUsers=[];
 async function vUsers(){
- var us=await api('/users');
- var h='<div class="bar"><button class="btn" onclick="userNew()">+ Tạo tài khoản</button></div><div class="card tw"><table><tr><th>Họ tên</th><th>Email</th><th>Vai trò</th><th></th></tr>';
- us.forEach(function(u){var self=u.id===me.id;
+ var results=await Promise.all([api('/users'),api('/employees').catch(function(){return[]})]);
+ var us=results[0];lastAdminUsers=us;emps=results[1];
+ var byEmail={};emps.forEach(function(e){byEmail[String(e.email).toLowerCase()]=e});
+ var h='<p class="mut">Tài khoản đăng nhập liên kết với hồ sơ nhân viên qua <b>email</b>. Các tài khoản chỉ tạo nhanh sẽ có hồ sơ tối thiểu ("Chờ cập nhật", chưa có lương) — bấm <b>Bổ sung hồ sơ</b> để gán phòng ban, chức danh, ca và lương ngay tại đây.</p>'+
+  '<div class="bar"><button class="btn" onclick="userNew()">+ Tạo tài khoản</button></div><div class="card tw"><table><tr><th>Họ tên</th><th>Email</th><th>Vai trò</th><th>Hồ sơ nhân viên</th><th></th></tr>';
+ us.forEach(function(u){var self=u.id===me.id,emp=byEmail[String(u.email).toLowerCase()];
+  var incomplete=!emp||!emp.position_id||emp.status==='Chờ cập nhật';
   var roleControl=u.role==='admin'?'<strong>'+ROLES.admin+'</strong>':'<select style="width:auto" '+(self?'disabled':'')+' onchange="setRole('+u.id+',this.value)">'+Object.keys(ROLES).filter(function(r){return r!=='admin'}).map(function(r){return '<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+ROLES[r]+'</option>'}).join('')+'</select>';
-  h+='<tr><td><div class="who">'+avatar(u.name)+'<b>'+esc(u.name)+'</b></div></td><td>'+esc(u.email)+'</td><td>'+roleControl+'</td><td>'+
-  (self?'':'<button class="btn g s" onclick="resetPw('+u.id+')">Đặt lại mật khẩu</button> <button class="btn r s" onclick="delUser('+u.id+')">Xóa</button>')+'</td></tr>'});
+  var prof=emp?'<b>'+esc(emp.code)+'</b> · '+esc(emp.department||'Chưa phân phòng ban')+'<br><small class="mut">'+esc(emp.position||'Chưa có chức danh')+(incomplete?' · <span class="err">Chưa hoàn thiện hồ sơ</span>':'')+'</small>'
+   :'<span class="tag t-wa">Chưa có hồ sơ NV</span>';
+  h+='<tr><td><div class="who">'+avatar(u.name)+'<b>'+esc(u.name)+'</b></div></td><td>'+esc(u.email)+'</td><td>'+roleControl+'</td><td>'+prof+'</td><td>'+
+   (incomplete?'<button class="btn s" onclick="userProfileFormById('+u.id+')">Bổ sung hồ sơ</button> ':'<button class="btn g s" onclick="empForm('+emp.id+')">Sửa hồ sơ</button> ')+
+   (self?'':'<button class="btn g s" onclick="resetPw('+u.id+')">Đặt lại mật khẩu</button> <button class="btn r s" onclick="delUser('+u.id+')">Xóa</button>')+'</td></tr>'});
  $('v').innerHTML=h+'</table></div>'}
 function userNew(){
- modal('Tạo tài khoản',[['name','Họ tên'],['email','Email đăng nhập','email'],['role','Vai trò','select',Object.keys(ROLES).filter(function(r){return r!=='admin'}).map(function(r){return [r,ROLES[r]]}),0]],{role:'employee'},async function(v){
-  var r=await api('/users','POST',{name:v.name,email:v.email,role:v.role});
+ var unlinked=emps.filter(function(e){return !lastAdminUsers.some(function(u){return String(u.email).toLowerCase()===String(e.email).toLowerCase()})});
+ var roleOpts=Object.keys(ROLES).filter(function(r){return r!=='admin'}).map(function(r){return [r,ROLES[r]]});
+ var fields=[
+  ['profile_mode','Chế độ tạo','select',[['create','Tạo mới — tài khoản & hồ sơ nhân viên đầy đủ'],['link','Gắn với hồ sơ nhân viên đã có'],['account_only','Chỉ tạo nhanh tài khoản (bổ sung phòng ban/lương sau)']]],
+  ['employee_id','Hồ sơ nhân viên có sẵn','select',[['','-- Chọn nhân viên --']].concat(unlinked.map(function(e){return [e.id,e.code+' · '+e.name+' ('+e.email+')']}))],
+  ['code','Mã nhân viên'],['name','Họ tên'],['email','Email đăng nhập','email'],['phone','Số điện thoại'],
+  ['department_id','Phòng ban','select',opts(depts,'-- Chọn phòng ban --')],['position_id','Chức danh','select',opts(poss,'-- Chọn chức danh --')],
+  ['role','Vai trò quyền hệ thống','select',roleOpts]
+ ];
+ var sf=salaryFieldsForNew();
+ fields=fields.concat(sf.fields);
+ fields.push(['send_invite','Cách nhận mật khẩu','select',[['1','Gửi email hướng dẫn đặt mật khẩu'],['0','Hiện mật khẩu tạm để chuyển trực tiếp']]]);
+ var vals=Object.assign({profile_mode:'create',code:nextEmpCodeFrom(emps),role:'employee',email:'',send_invite:'1'},sf.vals);
+ modal('Tạo tài khoản',fields,vals,async function(v){
+  var payload={profile_mode:v.profile_mode,name:v.name,email:v.email,role:v.role,send_invite:v.send_invite==='1'};
+  if(v.profile_mode==='link'){
+   if(!v.employee_id)throw new Error('Hãy chọn hồ sơ nhân viên cần gắn');
+   payload.employee_id=+v.employee_id;
+  }else if(v.profile_mode==='create'){
+   Object.assign(payload,{code:v.code,phone:v.phone,department_id:v.department_id?+v.department_id:null,position_id:v.position_id?+v.position_id:null,
+    start_date:v.start_date,default_shift_id:v.default_shift_id?+v.default_shift_id:null,auto_salary:v.auto_salary!=='0',
+    base_salary:v.base_salary===''?null:+v.base_salary,allowance:v.allowance===''?0:+v.allowance,exempt_allowance:v.exempt_allowance===''?0:+v.exempt_allowance});
+  }
+  var r=await api('/users','POST',payload);
   render();
-  return '+Đã tạo tài khoản. Mật khẩu tạm (chỉ hiện một lần, hãy chuyển cho nhân viên và yêu cầu đổi ngay): '+r.temporaryPassword})}
+  var extra=r.employee?(' và hồ sơ nhân viên '+r.employee.code):'';
+  var msg='Đã tạo tài khoản'+extra+' ('+ROLES[v.role]+') cho '+v.email+'. ';
+  if(r.invite_sent)msg+='Email hướng dẫn đặt mật khẩu đã được gửi (hiệu lực 30 phút).';
+  else msg+='Chưa gửi được email'+(r.invite_error?' ('+r.invite_error+')':'')+'. Mật khẩu tạm (chỉ hiện một lần): '+(r.temporaryPassword||'');
+  lockModalOkAfterResult();
+  return '+'+msg;
+ });
+ var pmSel=$('f_profile_mode'),emailIn=$('f_email'),empSel=$('f_employee_id');
+ var syncMode=function(){
+  var mode=pmSel.value;
+  toggleModalFields(['employee_id'],mode==='link');
+  toggleModalFields(['code','phone','department_id','position_id','start_date','default_shift_id','auto_salary','base_salary','allowance','exempt_allowance'],mode==='create');
+  if(emailIn)emailIn.readOnly=mode==='link';
+ };
+ if(pmSel)pmSel.onchange=syncMode;
+ if(empSel)empSel.onchange=function(){
+  var e=emps.filter(function(x){return String(x.id)===String(empSel.value)})[0];if(!e)return;
+  if($('f_name'))$('f_name').value=e.name;if(emailIn)emailIn.value=e.email;
+  var rs=$('f_role');if(rs&&e.position)rs.value=suggestRoleForPosition(e.position);
+ };
+ wireSalaryAndRoleSuggestion();
+ syncMode();
+}
+function userProfileFormById(id){var u=lastAdminUsers.filter(function(x){return x.id===id})[0];if(u)userProfileForm(u)}
+function userProfileForm(u){
+ var existing=emps.filter(function(e){return String(e.email).toLowerCase()===String(u.email).toLowerCase()})[0];
+ var fields=[['code','Mã nhân viên'],['phone','Số điện thoại'],
+  ['department_id','Phòng ban','select',opts(depts,'-- Chọn phòng ban --')],['position_id','Chức danh','select',opts(poss,'-- Chọn chức danh --')],
+  ['status','Trạng thái','select',['Thử việc','Chính thức'].map(function(s){return [s,s]})]]
+  .concat(salaryFieldsForNew().fields);
+ var vals=Object.assign({code:existing?existing.code:nextEmpCodeFrom(emps),phone:existing?(existing.phone||''):'',department_id:existing?(existing.department_id||''):'',position_id:existing?(existing.position_id||''):'',status:'Thử việc',start_date:existing?(existing.start_date||''):''},salaryFieldsForNew().vals);
+ modal('Bổ sung hồ sơ nhân viên · '+u.email,fields,vals,async function(v){
+  await api('/users/'+u.id+'/employee-profile','POST',{code:v.code,phone:v.phone,department_id:v.department_id?+v.department_id:null,position_id:v.position_id?+v.position_id:null,status:v.status,
+   start_date:v.start_date,default_shift_id:v.default_shift_id?+v.default_shift_id:null,auto_salary:v.auto_salary!=='0',
+   base_salary:v.base_salary===''?null:+v.base_salary,allowance:v.allowance===''?0:+v.allowance,exempt_allowance:v.exempt_allowance===''?0:+v.exempt_allowance});
+  toast('Đã hoàn thiện hồ sơ nhân viên cho '+u.name,'success');
+ },'<p class="mut">Họ tên và email tài khoản được giữ nguyên: <b>'+esc(u.name)+' · '+esc(u.email)+'</b> (vai trò hiện tại: '+esc(ROLES[u.role]||u.role)+'). Sau khi bổ sung đầy đủ, tài khoản quét chấm công và nhận lương bình thường.</p>','Lưu hồ sơ');
+ wireSalaryAndRoleSuggestion();
+}
 async function setRole(id,r){try{await api('/users/'+id+'/role','PUT',{role:r})}catch(e){fail(e);render()}}
 async function resetPw(id){if(!confirm('Đặt lại mật khẩu cho tài khoản này?'))return;
  try{var r=await api('/users/'+id+'/reset-password','POST');
   modal('Mật khẩu tạm',[],{},async function(){},'<p>Chuyển mật khẩu này cho nhân viên và yêu cầu đổi ngay sau khi đăng nhập. Mật khẩu chỉ hiện một lần.</p><p style="font:600 18px monospace;user-select:all">'+esc(r.temporaryPassword)+'</p>','Xong')}catch(e){fail(e)}}
-async function delUser(id){if(!confirm('Xóa tài khoản này? Hồ sơ nhân viên vẫn được giữ lại.'))return;try{await api('/users/'+id,'DELETE');render()}catch(e){fail(e)}}
+async function delUser(id){if(!confirm('Xóa tài khoản này? Hệ thống sẽ thu hồi mẫu khuôn mặt đã đăng ký và chuyển hồ sơ nhân viên liên kết (nếu có) sang "Nghỉ việc" để giữ lịch sử công/lương.'))return;try{await api('/users/'+id,'DELETE');render()}catch(e){fail(e)}}
 
 /* LOGS */
 async function vLogs(){var l=await api('/logs');

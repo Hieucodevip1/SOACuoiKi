@@ -28,7 +28,7 @@
     "seed:demo": "node scripts/seed-demo.js",
     "test:demo": "npm run build && node scripts/demo-scenario.test.js",
     "test:firewall": "npm run build && node scripts/firewall.test.js",
-    "test": "npm run build && node test.js && node scripts/firewall.test.js && node scripts/overtime-rates.test.js"
+    "test": "npm run build && node test.js && node scripts/firewall.test.js && node scripts/overtime-rates.test.js && node scripts/attendance-shifts.test.js && node scripts/payroll-policy.test.js && node scripts/payroll-automation.test.js && node scripts/kiosk-ui.test.js && node scripts/hrm-kiosk-tab.test.js"
   },
   "engines": {
     "node": ">=22.13"

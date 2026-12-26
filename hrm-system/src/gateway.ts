@@ -98,6 +98,12 @@ export function createGateway(options: GatewayOptions = {}) {
         '/auth/2fa/setup',
         '/auth/2fa/confirm',
         '/auth/2fa/verify',
+      ].includes(route))
+      || (req.method === 'POST' && [
+        '/kiosk-scan/challenge',
+        '/kiosk-scan/enroll',
+        '/kiosk-scan/scan',
+        '/kiosk-scan/presence',
       ].includes(route));
   }
 

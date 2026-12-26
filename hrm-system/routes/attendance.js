@@ -4,7 +4,9 @@ const { auth, need, wrap } = require('../middleware');
 const L = require('../lib');
 const { employeeById, employeesByCodes, organization } = require('../employee-client');
 const {
-  attendanceByDate, attendanceForEmployees, summarizeEmployees, upsertAttendance, deleteAttendance, importAttendance,
+  attendanceByDate, attendanceForEmployees, summarizeEmployees, upsertAttendance, recordScanEvent,
+  deleteAttendance, importAttendance,
+  listShifts, updateShift, shiftAssignments, setDefaultShift, setShiftOverride, setBulkShiftOverride,
   manualAttendanceRequests, createManualAttendanceRequest, decideManualAttendanceRequest, reviewEmergencyAttendance,
 } = require('../attendance-client');
 const { userByEmail, usersByRoles } = require('../identity-client');
@@ -50,6 +52,84 @@ async function requireAllowedSelfService(req) {
   return state;
 }
 
+function punchError(message, statusCode) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+async function recordPunch({ req, user, employee, action, kiosk, proof }) {
+  const mode = await attendanceMode();
+  if (mode.mode === 'face_required' && kiosk !== true) {
+    throw punchError('Chấm công bằng tay đang bị tắt. Hãy chấm công bằng khuôn mặt tại Kiosk.', 403);
+  }
+  if (kiosk && !kioskProof.consume(proof, { userId: user.id, employeeId: employee?.id, action })) {
+    throw punchError('Bằng chứng xác minh khuôn mặt không hợp lệ hoặc đã hết hạn', 403);
+  }
+  if (!employee) throw punchError('Tài khoản chưa có hồ sơ nhân viên', 404);
+  if (employee.status === 'Nghỉ việc') throw punchError('Hồ sơ đã ở trạng thái nghỉ việc', 403);
+  const network = await selfServiceIp(req, employee);
+  const d = L.today();
+  if (await isPayrollLocked(d.slice(0, 7))) {
+    throw punchError('Kỳ lương tháng này đã chốt, không thể chấm công bổ sung', 409);
+  }
+  if (action === 'check-in') {
+    const leaves = await approvedLeavesForEmployees([employee.id], d, d);
+    if (leaves.some((leave) => !leave.half)) {
+      throw punchError('Bạn đã được duyệt nghỉ cả ngày hôm nay, không thể check-in', 400);
+    }
+    const cur = await attendanceByDate(employee.id, d);
+    if (cur && cur.check_in) throw punchError(`Hôm nay bạn đã check-in lúc ${cur.check_in}`, 400);
+    const checkIn = L.nowHM();
+    await upsertAttendance({
+      employee_id: employee.id, date: d, check_in: checkIn, check_out: cur ? cur.check_out : null,
+      note: cur ? cur.note : '', source: kiosk ? 'kiosk' : 'manual-emergency', ...network,
+    });
+    audit(user, `Check-in ${d}${kiosk ? ' kiosk' : ''}`);
+    return { ok: true, check_in: checkIn, source: kiosk ? 'kiosk' : 'manual-emergency', emergency: mode.mode === 'emergency', ip_status: network.ip_status };
+  }
+  const cur = await attendanceByDate(employee.id, d);
+  if (!cur || !cur.check_in) throw punchError('Bạn chưa check-in hôm nay', 400);
+  if (cur.check_out) throw punchError('Bạn đã check-out hôm nay. Cần sửa hãy liên hệ HR', 400);
+  const checkOut = L.nowHM();
+  await upsertAttendance({
+    employee_id: employee.id, date: d, check_in: cur.check_in, check_out: checkOut,
+    note: cur.note, source: kiosk ? 'kiosk' : 'manual-emergency', ...network,
+  });
+  audit(user, `Check-out ${d}${kiosk ? ' kiosk' : ''}`);
+  return { ok: true, check_out: checkOut, source: kiosk ? 'kiosk' : 'manual-emergency', emergency: mode.mode === 'emergency', ip_status: network.ip_status };
+}
+
+async function recordScanPunch({ req, user, employee, proof }) {
+  const d = L.today();
+  const settings = await configSettings();
+  if (await isPayrollLocked(d.slice(0, 7))) throw punchError('Kỳ lương tháng này đã chốt, không thể chấm công bổ sung', 409);
+  const leaves = await approvedLeavesForEmployees([employee.id], d, d);
+  if (leaves.some((leave) => !leave.half)) throw punchError(`${employee.name} đã được duyệt nghỉ cả ngày hôm nay`, 400);
+  const network = await selfServiceIp(req, employee);
+  const time = L.nowHM();
+  const otMinRaw = Number(settings.ot_min_minutes);
+  const result = await recordScanEvent({
+    employee_id: employee.id, date: d, time, occurred_at: `${d} ${time}`, source: 'kiosk',
+    ot_min_minutes: Number.isFinite(otMinRaw) ? otMinRaw : 30, ...network,
+  });
+  if (!result || result.ok === false) {
+    audit(user, `Kiosk quét 1:N ${employee.code || employee.id} bị bỏ qua lúc ${time}`);
+    return {
+      ok: false, code: result?.code || 'SCAN_OUTSIDE_SHIFT',
+      message: result?.message || 'Giờ quét ngoài khung ca của nhân viên', time, ip_status: network.ip_status,
+    };
+  }
+  const outsideShift = result.outside_shift === true;
+  audit(user, `Kiosk quét 1:N ${employee.code || employee.id}: lượt quét lúc ${time}${outsideShift ? ' (ngoài khung ca, chỉ lưu vết)' : ''}`);
+  return {
+    ok: true, time, outside_shift: outsideShift, event_only: outsideShift,
+    warning: outsideShift ? result.message : '',
+    check_in: result.attendance ? result.attendance.check_in : null,
+    check_out: result.attendance ? result.attendance.check_out : null,
+    scans: result.scans, ot_hours: Number(result.attendance?.ot_hours || 0),
+    shift_name: result.shift ? result.shift.name : '', ip_status: network.ip_status,
+  };
+}
+
 // Chấm công của chính mình hôm nay
 router.get('/today', wrap(async (req, res) => {
   const e = await L.meEmp(req.user);
@@ -70,14 +150,14 @@ router.get('/export', wrap(async (req, res) => {
     }
   }
   const employees = await L.employeesInScope(req.user, departmentId ? { department_id: departmentId } : {});
-  const rows = [['Mã nhân viên', 'Họ tên', 'Phòng ban', 'Ngày', 'Giờ vào', 'Giờ ra', 'Số giờ', 'Trạng thái', 'Ghi chú']];
+  const rows = [['Mã nhân viên', 'Họ tên', 'Phòng ban', 'Ngày', 'Ca làm việc', 'Giờ vào', 'Giờ ra', 'Số giờ', 'OT (giờ)', 'Trạng thái', 'Ghi chú']];
   const summaries = await summarizeEmployees(month, employees);
   const summaryById = new Map(summaries.map((summary) => [summary.employee_id, summary]));
   employees.forEach((employee) => {
     summaryById.get(employee.id).days.forEach((day) => {
       rows.push([
-        employee.code, employee.name, employee.department, day.date, day.check_in, day.check_out,
-        day.hours == null ? '' : day.hours.toFixed(2), day.status, day.note,
+        employee.code, employee.name, employee.department, day.date, day.shift_name || '', day.check_in, day.check_out,
+        day.hours == null ? '' : day.hours.toFixed(2), day.ot_hours ? Number(day.ot_hours).toFixed(2) : '', day.status, day.note,
       ]);
     });
   });
@@ -90,51 +170,19 @@ router.get('/export', wrap(async (req, res) => {
 }));
 
 router.post('/check-in', wrap(async (req, res) => {
-  const mode = await requireAllowedSelfService(req);
-  const kiosk = req.body && req.body.kiosk === true;
   const e = await L.meEmp(req.user);
-  if (kiosk && !kioskProof.consume(req.body?.kiosk_proof, { userId: req.user.id, employeeId: e?.id, action: 'check-in' })) {
-    return res.status(403).json({ error: 'Bằng chứng xác minh khuôn mặt không hợp lệ hoặc đã hết hạn' });
-  }
-  if (!e) return res.status(404).json({ error: 'Tài khoản chưa có hồ sơ nhân viên' });
-  if (e.status === 'Nghỉ việc') return res.status(403).json({ error: 'Hồ sơ đã ở trạng thái nghỉ việc' });
-  const network = await selfServiceIp(req, e);
-  const d = L.today();
-  if (await isPayrollLocked(d.slice(0, 7))) return res.status(409).json({ error: 'Kỳ lương tháng này đã chốt, không thể chấm công bổ sung' });
-  const leaves = await approvedLeavesForEmployees([e.id], d, d);
-  if (leaves.some((leave) => !leave.half)) return res.status(400).json({ error: 'Bạn đã được duyệt nghỉ cả ngày hôm nay, không thể check-in' });
-  const cur = await attendanceByDate(e.id, d);
-  if (cur && cur.check_in) return res.status(400).json({ error: `Hôm nay bạn đã check-in lúc ${cur.check_in}` });
-  const checkIn = L.nowHM();
-  await upsertAttendance({
-    employee_id: e.id, date: d, check_in: checkIn, check_out: cur ? cur.check_out : null,
-    note: cur ? cur.note : '', source: kiosk ? 'kiosk' : 'manual-emergency', ...network,
-  });
-  audit(req.user, `Check-in ${d}${kiosk ? ' kiosk' : ''}`);
-  res.json({ ok: true, check_in: checkIn, source: kiosk ? 'kiosk' : 'manual-emergency', emergency: mode.mode === 'emergency', ip_status: network.ip_status });
+  res.json(await recordPunch({
+    req, user: req.user, employee: e, action: 'check-in',
+    kiosk: req.body && req.body.kiosk === true, proof: req.body?.kiosk_proof,
+  }));
 }));
 
 router.post('/check-out', wrap(async (req, res) => {
-  const mode = await requireAllowedSelfService(req);
-  const kiosk = req.body && req.body.kiosk === true;
   const e = await L.meEmp(req.user);
-  if (kiosk && !kioskProof.consume(req.body?.kiosk_proof, { userId: req.user.id, employeeId: e?.id, action: 'check-out' })) {
-    return res.status(403).json({ error: 'Bằng chứng xác minh khuôn mặt không hợp lệ hoặc đã hết hạn' });
-  }
-  if (!e) return res.status(404).json({ error: 'Tài khoản chưa có hồ sơ nhân viên' });
-  const network = await selfServiceIp(req, e);
-  const d = L.today();
-  if (await isPayrollLocked(d.slice(0, 7))) return res.status(409).json({ error: 'Kỳ lương tháng này đã chốt, không thể sửa chấm công' });
-  const cur = await attendanceByDate(e.id, L.today());
-  if (!cur || !cur.check_in) return res.status(400).json({ error: 'Bạn chưa check-in hôm nay' });
-  if (cur.check_out) return res.status(400).json({ error: `Bạn đã check-out lúc ${cur.check_out}. Cần sửa hãy liên hệ HR` });
-  const checkOut = L.nowHM();
-  await upsertAttendance({
-    employee_id: e.id, date: d, check_in: cur.check_in, check_out: checkOut,
-    note: cur.note, source: kiosk ? 'kiosk' : 'manual-emergency', ...network,
-  });
-  audit(req.user, `Check-out ${L.today()}${kiosk ? ' kiosk' : ''}`);
-  res.json({ ok: true, check_out: checkOut, source: kiosk ? 'kiosk' : 'manual-emergency', emergency: mode.mode === 'emergency', ip_status: network.ip_status });
+  res.json(await recordPunch({
+    req, user: req.user, employee: e, action: 'check-out',
+    kiosk: req.body && req.body.kiosk === true, proof: req.body?.kiosk_proof,
+  }));
 }));
 
 // Nhân viên có thể xin chấm công thủ công cho một ngày cụ thể khi Kiosk gặp sự cố.
@@ -238,6 +286,82 @@ router.get('/outside', need('admin', 'hr'), wrap(async (req, res) => {
   })));
 }));
 
+// Quản lý ca làm việc và gán ca (mặc định hoặc theo ngày)
+// Xếp lịch ca nhanh cho nhiều nhân viên / cả phòng ban trong một khoảng ngày (đặt trước /shifts/:id)
+router.put('/shifts/bulk-override', need('admin', 'hr'), wrap(async (req, res) => {
+  const b = req.body || {};
+  const from = String(b.from_date || '');
+  const to = String(b.to_date || '');
+  if (!L.validDate(from) || !L.validDate(to) || from > to) return res.status(400).json({ error: 'Khoảng ngày không hợp lệ' });
+  const shiftId = b.shift_id == null || b.shift_id === '' ? null : Number(b.shift_id);
+  if (shiftId != null && (!Number.isSafeInteger(shiftId) || shiftId < 1)) return res.status(400).json({ error: 'Ca không hợp lệ' });
+  const shifts = await listShifts();
+  if (shiftId != null && !shifts.some((s) => Number(s.id) === shiftId)) return res.status(400).json({ error: 'Ca không tồn tại' });
+
+  let employees;
+  if (b.department_id != null && b.department_id !== '') {
+    const departmentId = Number(b.department_id);
+    if (!Number.isSafeInteger(departmentId) || departmentId < 1) return res.status(400).json({ error: 'Phòng ban không hợp lệ' });
+    employees = await L.employeesInScope(req.user, { department_id: departmentId });
+  } else {
+    employees = await L.employeesInScope(req.user);
+  }
+  if (Array.isArray(b.employee_ids) && b.employee_ids.length) {
+    const picked = new Set(b.employee_ids.map(Number));
+    employees = employees.filter((e) => picked.has(Number(e.id)));
+  }
+  employees = employees.filter((e) => e.status !== 'Nghỉ việc');
+  if (!employees.length) return res.status(400).json({ error: 'Không có nhân viên nào trong phạm vi chọn' });
+
+  const result = await setBulkShiftOverride({
+    employee_ids: employees.map((e) => e.id), from_date: from, to_date: to, shift_id: shiftId,
+  });
+  const shiftName = shiftId ? (shifts.find((s) => Number(s.id) === shiftId) || {}).name : 'ca mặc định';
+  audit(req.user, `Xếp lịch ca nhanh ${from}→${to}: ${result.employee_count} NV → ${shiftName}`);
+  res.json(result);
+}));
+
+router.get('/shifts', wrap(async (req, res) => {
+  const month = String(req.query.month || L.curMonth());
+  if (!L.validMonth(month)) return res.status(400).json({ error: 'Tháng không hợp lệ (YYYY-MM)' });
+  const [shifts, assignments] = await Promise.all([listShifts(), shiftAssignments(month)]);
+  res.json({ shifts, ...assignments });
+}));
+
+router.put('/shifts/:id', need('admin', 'hr'), wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Mã ca không hợp lệ' });
+  const b = req.body || {};
+  const row = await updateShift(id, {
+    name: b.name, start_time: b.start_time, end_time: b.end_time,
+    ot_end_time: b.ot_end_time, early_minutes: b.early_minutes, enabled: b.enabled,
+  });
+  audit(req.user, `Sửa ca #${id} (${row.code}): ${row.start_time}-${row.end_time}, OT đến ${row.ot_end_time}`);
+  res.json(row);
+}));
+
+router.put('/shifts/default/:employeeId', need('admin', 'hr'), wrap(async (req, res) => {
+  const employee = await employeeById(req.params.employeeId);
+  if (!employee) return res.status(404).json({ error: 'Không tìm thấy nhân viên' });
+  const shiftId = Number(req.body?.shift_id);
+  if (!Number.isSafeInteger(shiftId) || shiftId < 1) return res.status(400).json({ error: 'Ca mặc định không hợp lệ' });
+  const result = await setDefaultShift(employee.id, shiftId);
+  audit(req.user, `Gán ca mặc định cho ${employee.code || employee.id}: ca #${shiftId}`);
+  res.json(result);
+}));
+
+router.put('/shifts/override/:employeeId', need('admin', 'hr'), wrap(async (req, res) => {
+  const employee = await employeeById(req.params.employeeId);
+  if (!employee) return res.status(404).json({ error: 'Không tìm thấy nhân viên' });
+  const workDate = String(req.body?.work_date || '');
+  if (!L.validDate(workDate)) return res.status(400).json({ error: 'Ngày công không hợp lệ (YYYY-MM-DD)' });
+  const shiftId = req.body?.shift_id == null || req.body.shift_id === '' ? null : Number(req.body.shift_id);
+  if (shiftId != null && (!Number.isSafeInteger(shiftId) || shiftId < 1)) return res.status(400).json({ error: 'Ca không hợp lệ' });
+  const result = await setShiftOverride(employee.id, workDate, shiftId);
+  audit(req.user, `${shiftId == null ? 'Xóa ghi đè ca' : 'Ghi đè ca'} cho ${employee.code || employee.id} ngày ${workDate}${shiftId != null ? `: ca #${shiftId}` : ''}`);
+  res.json(result);
+}));
+
 // Chi tiết từng ngày của một nhân viên
 router.get('/month/:employeeId', wrap(async (req, res) => {
   const month = req.query.month || L.curMonth();
@@ -322,3 +446,6 @@ router.post('/import', need('admin', 'hr'), wrap(async (req, res) => {
 }));
 
 module.exports = router;
+module.exports.recordPunch = recordPunch;
+module.exports.recordScanPunch = recordScanPunch;
+module.exports.attendanceByDate = attendanceByDate;

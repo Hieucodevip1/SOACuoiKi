@@ -33,4 +33,8 @@ async function userByEmail(email) {
   return users[0] || null;
 }
 
-module.exports = { callIdentityService, usersByRoles, usersByEmails, userByEmail };
+function createIdentityUser(input) {
+  return callIdentityService('/internal/v1/users', { method: 'POST', body: input });
+}
+
+module.exports = { callIdentityService, usersByRoles, usersByEmails, userByEmail, createIdentityUser };

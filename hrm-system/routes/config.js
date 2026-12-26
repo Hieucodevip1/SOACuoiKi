@@ -17,7 +17,11 @@ router.use(auth);
 const MONEY = ['cap_bhxh', 'cap_bhtn', 'personal_deduction', 'dependent_deduction'];
 const PERCENT = ['bhxh_rate', 'bhyt_rate', 'bhtn_rate'];
 const OVERTIME_DAY_RATES = ['ot_weekday_rate', 'ot_weekend_rate', 'ot_holiday_rate'];
-const KEYS = ['work_start', 'work_saturday', 'annual_leave_days', 'overtime_rate', ...OVERTIME_DAY_RATES, 'office_ip_mode', ...PERCENT, ...MONEY, 'tax_brackets'];
+const KEYS = [
+  'work_start', 'late_grace_minutes', 'work_saturday', 'annual_leave_days', 'overtime_rate', ...OVERTIME_DAY_RATES,
+  'office_ip_mode', ...PERCENT, ...MONEY, 'tax_brackets', 'overtime_mode', 'ot_min_minutes',
+  'payroll_auto_draft_enabled', 'payroll_auto_draft_time', 'payroll_auto_lock_enabled', 'payroll_auto_lock_day', 'payroll_auto_lock_time',
+];
 
 router.get('/settings', need('admin', 'hr'), wrap(async (_req, res) => {
   const settings = await callConfigService('/internal/v1/settings');
@@ -77,7 +81,12 @@ router.put('/settings', need('admin', 'hr'), wrap(async (req, res) => {
     if (!KEYS.includes(k)) return res.status(400).json({ error: `Cấu hình không hợp lệ: ${k}` });
     const v = String(b[k]).trim();
     if (k === 'work_start' && !L.validTime(v)) return res.status(400).json({ error: 'Giờ bắt đầu làm việc không hợp lệ (HH:MM)' });
+    if ((k === 'payroll_auto_draft_time' || k === 'payroll_auto_lock_time') && !L.validTime(v)) return res.status(400).json({ error: 'Giờ tự động tính/chốt lương không hợp lệ (HH:MM)' });
+    if ((k === 'payroll_auto_draft_enabled' || k === 'payroll_auto_lock_enabled') && !['0', '1'].includes(v)) return res.status(400).json({ error: 'Công tắc tự động lương phải là Bật hoặc Tắt' });
+    if (k === 'payroll_auto_lock_day' && !(Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 28)) return res.status(400).json({ error: 'Ngày tự động chốt lương phải từ 1 đến 28' });
+    if (k === 'ot_min_minutes' && !(Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 180)) return res.status(400).json({ error: 'Số phút tăng ca tối thiểu phải từ 0 đến 180' });
     if (k === 'work_saturday' && !['0', '1'].includes(v)) return res.status(400).json({ error: 'Giá trị thứ Bảy không hợp lệ' });
+    if (k === 'late_grace_minutes' && !(Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 30)) return res.status(400).json({ error: 'Số phút miễn trễ phải từ 0 đến 30' });
     if (k === 'annual_leave_days' && !(Number(v) >= 0 && Number(v) <= 60)) return res.status(400).json({ error: 'Số ngày phép năm phải từ 0 đến 60' });
     if (k === 'overtime_rate' && !(Number(v) >= 1 && Number(v) <= 3)) return res.status(400).json({ error: 'Hệ số tăng ca phải từ 1 đến 3' });
     if (OVERTIME_DAY_RATES.includes(k) && !(v !== '' && Number(v) >= 1 && Number(v) <= 5)) return res.status(400).json({ error: 'Hệ số tăng ca theo loại ngày phải từ 1 đến 5' });

@@ -437,7 +437,7 @@ export class IdentityService implements OnModuleDestroy {
     return { ok: true, role: user.role };
   }
 
-  async createUser(input: { name: string; email: string; role: string; password?: string }) {
+  async createUser(input: { name: string; email: string; role: string; password?: string; send_invite?: boolean }) {
     if (input.role === 'admin') throw new ForbiddenException('Không thể tạo thêm tài khoản Admin');
     const temporaryPassword = input.password ? null : randomBytes(6).toString('base64url');
     const user = await this.storeUser({
@@ -447,7 +447,66 @@ export class IdentityService implements OnModuleDestroy {
       role: input.role,
       mustChangePassword: 1,
     });
-    return { id: user.id, ...(temporaryPassword ? { temporaryPassword } : {}) };
+    const result: { id: number; temporaryPassword?: string; invite_sent?: boolean; invite_error?: string } = {
+      id: user.id,
+      ...(temporaryPassword ? { temporaryPassword } : {}),
+    };
+    if (input.send_invite) {
+      try {
+        await this.sendSetPasswordLink({ id: user.id, name: user.name, email: user.email }, 'invite');
+        result.invite_sent = true;
+      } catch (error) {
+        result.invite_sent = false;
+        result.invite_error = error instanceof Error ? error.message : 'Không gửi được email đặt mật khẩu';
+      }
+    }
+    return result;
+  }
+
+  private async sendSetPasswordLink(user: { id: number; name: string; email: string }, kind: 'reset' | 'invite') {
+    const appUrl = getAppUrl();
+    if (!appUrl) throw new ServiceUnavailableException('Chức năng email khôi phục chưa được cấu hình đầy đủ');
+    const token = randomBytes(32).toString('hex');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const expiresAt = Date.now() + RESET_TOKEN_TTL_MS;
+    this.db.prepare('DELETE FROM password_reset_tokens WHERE expires_at <= ?').run(Date.now());
+    this.db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').run(user.id);
+    this.db.prepare('INSERT INTO password_reset_tokens(token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(tokenHash, user.id, expiresAt);
+
+    const link = `${appUrl}/?reset=${token}`;
+    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[char] as string);
+    const { callService } = require('../service-client') as {
+      callService: (path: string, options: Record<string, unknown>) => Promise<unknown>;
+    };
+    const isInvite = kind === 'invite';
+    const subject = isInvite ? 'Tài khoản HRM của bạn đã được tạo' : 'Khôi phục mật khẩu HRM';
+    const footer = isInvite
+      ? 'Nếu liên kết hết hạn, hãy dùng chức năng "Quên mật khẩu" trên trang đăng nhập.'
+      : 'Nếu bạn không yêu cầu, hãy bỏ qua email này.';
+    const text = isInvite
+      ? `Xin chào ${user.name},\n\nTài khoản đăng nhập HRM của bạn đã được tạo với email ${user.email}.\nĐể đặt mật khẩu, mở liên kết sau trong vòng 30 phút:\n${link}\n\n${footer}`
+      : `Xin chào ${user.name},\n\nĐể đặt lại mật khẩu, mở liên kết sau trong vòng 30 phút:\n${link}\n\n${footer}`;
+    const html = isInvite
+      ? `<p>Xin chào ${escapeHtml(user.name)},</p><p>Tài khoản đăng nhập HRM của bạn đã được tạo với email ${escapeHtml(user.email)}. Để đặt mật khẩu, hãy mở liên kết sau trong vòng 30 phút:</p><p><a href="${link}">Đặt mật khẩu</a></p><p>${footer}</p>`
+      : `<p>Xin chào ${escapeHtml(user.name)},</p><p>Để đặt lại mật khẩu, hãy mở liên kết sau trong vòng 30 phút:</p><p><a href="${link}">Đặt lại mật khẩu</a></p><p>${footer}</p>`;
+    try {
+      await callService('/internal/v1/email', {
+        method: 'POST',
+        baseUrl: process.env.EMAIL_SERVICE_URL || 'http://127.0.0.1:3200',
+        timeoutEnv: 'EMAIL_SERVICE_TIMEOUT_MS',
+        serviceName: 'Email Service',
+        body: { to: user.email, subject, text, html },
+      });
+    } catch (error) {
+      this.db.prepare('DELETE FROM password_reset_tokens WHERE token_hash = ?').run(tokenHash);
+      console.error(isInvite ? 'Không gửi được email đặt mật khẩu:' : 'Không gửi được email khôi phục mật khẩu:', error instanceof Error ? error.message : String(error));
+      throw new ServiceUnavailableException(isInvite
+        ? 'Không gửi được email đặt mật khẩu'
+        : 'Không gửi được email khôi phục. Vui lòng thử lại hoặc liên hệ Admin.');
+    }
   }
 
   async changePassword(id: number, current: string, next: string) {
@@ -481,42 +540,7 @@ export class IdentityService implements OnModuleDestroy {
     if (!user) {
       return { message: 'Nếu địa chỉ email thuộc một tài khoản, hướng dẫn khôi phục sẽ được gửi đến email đó.' };
     }
-
-    const token = randomBytes(32).toString('hex');
-    const tokenHash = createHash('sha256').update(token).digest('hex');
-    const expiresAt = now + RESET_TOKEN_TTL_MS;
-    this.db.prepare('DELETE FROM password_reset_tokens WHERE expires_at <= ?').run(now);
-    this.db.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').run(user.id);
-    this.db.prepare('INSERT INTO password_reset_tokens(token_hash, user_id, expires_at) VALUES (?, ?, ?)')
-      .run(tokenHash, user.id, expiresAt);
-
-    const appUrl = getAppUrl();
-    if (!appUrl) throw new ServiceUnavailableException('Chức năng email khôi phục chưa được cấu hình đầy đủ');
-    const link = `${appUrl}/?reset=${token}`;
-    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    })[char] as string);
-    const { callService } = require('../service-client') as {
-      callService: (path: string, options: Record<string, unknown>) => Promise<unknown>;
-    };
-    try {
-      await callService('/internal/v1/email', {
-        method: 'POST',
-        baseUrl: process.env.EMAIL_SERVICE_URL || 'http://127.0.0.1:3200',
-        timeoutEnv: 'EMAIL_SERVICE_TIMEOUT_MS',
-        serviceName: 'Email Service',
-        body: {
-          to: user.email,
-          subject: 'Khôi phục mật khẩu HRM',
-          text: `Xin chào ${user.name},\n\nĐể đặt lại mật khẩu, mở liên kết sau trong vòng 30 phút:\n${link}\n\nNếu bạn không yêu cầu, hãy bỏ qua email này.`,
-          html: `<p>Xin chào ${escapeHtml(user.name)},</p><p>Để đặt lại mật khẩu, hãy mở liên kết sau trong vòng 30 phút:</p><p><a href="${link}">Đặt lại mật khẩu</a></p><p>Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>`,
-        },
-      });
-    } catch (error) {
-      this.db.prepare('DELETE FROM password_reset_tokens WHERE token_hash = ?').run(tokenHash);
-      console.error('Không gửi được email khôi phục mật khẩu:', error instanceof Error ? error.message : String(error));
-      throw new ServiceUnavailableException('Không gửi được email khôi phục. Vui lòng thử lại hoặc liên hệ Admin.');
-    }
+    await this.sendSetPasswordLink(user, 'reset');
     return { message: 'Nếu địa chỉ email thuộc một tài khoản, hướng dẫn khôi phục sẽ được gửi đến email đó.' };
   }
 
@@ -745,7 +769,7 @@ class IdentityController {
   @Post('/internal/v1/users')
   createUser(
     @Headers('x-internal-service-token') token: string | undefined,
-    @Body() body: { name: string; email: string; role: string; password?: string },
+    @Body() body: { name: string; email: string; role: string; password?: string; send_invite?: boolean },
   ) {
     this.authorize(token);
     return this.identityService.createUser(body || {});

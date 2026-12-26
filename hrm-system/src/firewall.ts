@@ -205,7 +205,9 @@ export function createFirewall(options: FirewallOptions = {}) {
     if (!METHODS.has(req.method)) return blocked(req, res, ip, 405, 'FIREWALL_BLOCKED', 'method', 1);
     if (req.originalUrl.length > MAX_URL_LENGTH) return blocked(req, res, ip, 414, 'FIREWALL_BLOCKED', 'url_length', 1);
     const contentLength = Number(req.headers['content-length'] || 0);
-    const maxBody = path === '/api/kiosk' || path.startsWith('/api/kiosk/') ? 2 * 1024 * 1024 : 1024 * 1024;
+    const maxBody = path === '/api/kiosk' || path.startsWith('/api/kiosk/')
+      || path === '/api/kiosk-scan' || path.startsWith('/api/kiosk-scan/')
+      ? 2 * 1024 * 1024 : 1024 * 1024;
     if (Number.isFinite(contentLength) && contentLength > maxBody) return blocked(req, res, ip, 413, 'FIREWALL_BLOCKED', 'content_length', 1);
     if (config.waf) {
       const candidate = decodedUrl(req);
