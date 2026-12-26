@@ -1256,6 +1256,22 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   ok(assistantLeave.s === 200 && assistantLeave.d.tool === 'get_my_leave_balance' && assistantLeave.d.data.year === futureYear && assistantLeave.d.data.remaining !== undefined, 'tro ly tra cuu phep cua toi');
   const assistantPayslip = await call('POST', '/assistant/chat', { message: `Giải thích phiếu lương tháng ${testMonth} của tôi` }, U1);
   ok(assistantPayslip.s === 200 && assistantPayslip.d.tool === 'explain_my_payslip' && assistantPayslip.d.data.payslip && assistantPayslip.d.data.estimate === false, 'tro ly giai thich phieu luong chinh thuc');
+  ok(assistantPayslip.d.provider === 'local-data'
+    && assistantPayslip.d.message.includes(Number(mySlips[0].net).toLocaleString('vi-VN') + ' đồng')
+    && assistantPayslip.d.message.includes('Tổng thu nhập trước thuế và bảo hiểm')
+    && assistantPayslip.d.message.includes('Thực nhận'),
+    'tro ly giai thich phieu luong dung so lieu xac dinh, khong de AI tu sinh tien');
+  ok(assistantLeave.d.provider === 'local-data'
+    && assistantLeave.d.message.includes('còn lại ' + assistantLeave.d.data.remaining + ' ngày')
+    && assistantLeave.d.message.includes('được cấp ' + assistantLeave.d.data.quota + ' ngày'),
+    'tro ly tra phep nam tra day du hanh muc, da dung, con lai theo DB');
+  ok(assistantAttendance.d.provider === 'local-data', 'tro ly tra ngay cong dung so lieu xac dinh');
+  const assistantEstimate = await call('POST', '/assistant/chat', { message: 'Giải thích phiếu lương tháng 2035-08 của tôi' }, U1);
+  ok(assistantEstimate.s === 200 && assistantEstimate.d.provider === 'local-data' && assistantEstimate.d.data.estimate === true
+    && assistantEstimate.d.message.includes('chưa được chốt')
+    && assistantEstimate.d.message.includes(Number(assistantEstimate.d.data.estimate_data.accrued_gross).toLocaleString('vi-VN') + ' đồng')
+    && assistantEstimate.d.message.includes('còn có thể ứng'),
+    'tro ly phieu luong tam tinh dung don vi tien, khong loan nhan hoac nhan 1000');
   const assistantEmployees = await call('POST', '/assistant/chat', { message: 'Hiện hệ thống có tổng bao nhiêu nhân viên?' }, A);
   ok(assistantEmployees.s === 200 && assistantEmployees.d.tool === 'get_employee_overview' && assistantEmployees.d.data.total === 5, 'tro ly tra cuu tong nhan vien');
   const assistantDirectoryEmployee = await call('POST', '/assistant/chat', { message: 'Kể tên toàn bộ nhân viên trong hệ thống' }, U1);

@@ -116,8 +116,24 @@ function fallbackText(tool, data) {
     const monthlyText = monthly ? ` Trong tháng ${data.attendance.month}, bạn đã nghỉ ${Number(monthly.paid_leave || 0) + Number(monthly.unpaid_leave || 0)} ngày (có lương ${monthly.paid_leave || 0}, không lương ${monthly.unpaid_leave || 0}).` : '';
     return `Năm ${data.year}: phép năm được cấp ${data.quota || 0} ngày, đã dùng ${data.used || 0}, đang chờ duyệt ${data.pending || 0}, còn lại ${data.remaining || 0} ngày.${monthlyText}`;
   }
-  if (data.payslip) return `Phiếu lương tháng ${data.month}: thực nhận ${Number(data.payslip.net || 0).toLocaleString('vi-VN')} đồng.`;
-  return `Phiếu lương tháng ${data.month} chưa chốt, đây là số liệu tạm tính. Tổng thu nhập đã ghi nhận hiện tại là ${Number(data.estimate_data?.accrued_gross || 0).toLocaleString('vi-VN')} đồng.`;
+  const vnd = (value) => `${Number(value || 0).toLocaleString('vi-VN')} đồng`;
+  if (data.payslip) {
+    const p = data.payslip;
+    const label = tool === 'explain_my_payslip' ? 'Giải thích phiếu lương' : 'Phiếu lương';
+    return `${label} tháng ${data.month} (đã chốt):\n`
+      + `- Lương cơ bản ${vnd(p.base_salary)}, phụ cấp ${vnd(p.allowance)}; công tính lương ${p.paid_days || 0}/${p.std_days || 0} ngày (nghỉ có lương ${p.paid_leave_days || 0}, nghỉ không lương ${p.unpaid_leave_days || 0}, vắng ${p.absent_days || 0}).\n`
+      + `- Tăng ca ${p.overtime_hours || 0} giờ: ${vnd(p.overtime_pay)}; thưởng ${vnd(p.bonus)}.\n`
+      + `- Tổng thu nhập trước thuế và bảo hiểm: ${vnd(p.gross)}.\n`
+      + `- Khấu trừ: BHXH/BHYT/BHTN ${vnd(p.insurance)}, thuế TNCN ${vnd(p.tax)}, phạt và tạm ứng ${vnd(Number(p.penalty || 0) + Number(p.advance || 0))}.\n`
+      + `- Thực nhận: ${vnd(p.net)}.`;
+  }
+  const e = data.estimate_data || {};
+  return `Phiếu lương tháng ${data.month} chưa được chốt, dưới đây là số liệu tạm tính đến hiện tại:\n`
+    + `- Công chuẩn ${e.std_days || 0} ngày, công đã được ghi nhận ${e.credited_days || 0} ngày.\n`
+    + `- Thu nhập tạm tính trước thuế và bảo hiểm: ${vnd(e.accrued_gross)}.\n`
+    + `- Đã tạm ứng trong kỳ: ${vnd(e.advanced)}; đang chờ duyệt: ${vnd(e.pending)}.\n`
+    + `- Hạn mức ứng tối đa (50% thu nhập tạm tính): ${vnd(e.advance_limit)}; còn có thể ứng: ${vnd(e.available)}.\n`
+    + `- Khi kỳ lương được chốt, hệ thống sẽ tính đầy đủ bảo hiểm, thuế TNCN và các khoản thưởng/phạt để ra số thực nhận chính thức.`;
 }
 
 router.post('/chat', wrap(async (req, res) => {
@@ -170,7 +186,15 @@ router.post('/chat', wrap(async (req, res) => {
   if (selected.name === 'get_my_leave_balance' && /bao nhiêu ngày nghỉ|đã nghỉ/i.test(message)) {
     data.attendance = await runTool('get_my_attendance', req.user, { month: selected.args.month });
   }
-  const deterministicTools = new Set(['get_employee_overview', 'get_employee_directory', 'get_employee_search', 'get_attendance_overview', 'get_attendance_ranking', 'get_payroll_comparison', 'get_unresolved_alerts', 'get_employee_history', 'get_department_overview', 'get_pending_leave_overview', 'get_payroll_overview']);
+  // Mọi câu hỏi liên quan đến số liệu cá nhân (công, phép, lương) dùng mẫu xác định lấy thẳng từ DB;
+  // mô hình ngôn ngữ chỉ phân loại ý định, không được tự sinh hoặc diễn giải lại con số tiền lương.
+  const deterministicTools = new Set([
+    'get_employee_overview', 'get_employee_directory', 'get_employee_search',
+    'get_attendance_overview', 'get_attendance_ranking', 'get_payroll_comparison',
+    'get_unresolved_alerts', 'get_employee_history', 'get_department_overview',
+    'get_pending_leave_overview', 'get_payroll_overview',
+    'get_my_attendance', 'get_my_leave_balance', 'get_my_payslip', 'explain_my_payslip',
+  ]);
   if (deterministicTools.has(selected.name)) {
     const reply = fallbackText(selected.name, data).split('\n').slice(0, 10).join('\n');
     remember(req.user, message, selected.name, reply);
