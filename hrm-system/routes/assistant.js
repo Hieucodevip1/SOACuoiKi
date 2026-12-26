@@ -39,7 +39,11 @@ function chooseTool(message) {
     return { name: 'get_department_overview', args: {} };
   }
   if (text.includes('nhân viên') || text.includes('nhân sự') || text.includes('bao nhiêu người') || text.includes('headcount') || text.includes('tổng số người')) {
-    if (text.includes('tìm') || text.includes('tra cứu')) return { name: 'get_employee_search', args: { query: message } };
+    const specificId = /nhân\s*viên\s*(?:số\s*|so\s*)?0*(\d+)\b|nv\s*0*(\d+)\b/i.exec(text);
+    const asksPerson = /là ai|la ai|thông tin|thong tin|chi tiết|chi tiet|hồ sơ|ho so|phòng ban|chức vụ|chuc vu|làm ở|lam o/.test(text);
+    if (specificId || asksPerson || text.includes('tìm') || text.includes('tra cứu')) {
+      return { name: 'get_employee_search', args: { query: message } };
+    }
     if (text.includes('tên') || text.includes('danh sách') || text.includes('liệt kê') || text.includes('kể')) return { name: 'get_employee_directory', args: {} };
     return { name: 'get_employee_overview', args: {} };
   }
@@ -73,8 +77,10 @@ function fallbackText(tool, data) {
     return `Hệ thống hiện có ${data.total || 0} nhân viên:\n${names || 'Chưa có dữ liệu.'}`;
   }
   if (tool === 'get_employee_search') {
-    const names = (data.employees || []).map((employee) => `${employee.name} (${employee.code || 'chưa có mã'}, ${employee.department || 'chưa phân phòng ban'})`).join('; ');
-    return data.total ? `Tìm thấy ${data.total} nhân viên: ${names}` : `Không tìm thấy nhân viên phù hợp với "${data.query}".`;
+    const names = (data.employees || []).map((employee) => `${employee.name} (${employee.code || 'chưa có mã'}${employee.position ? ` · ${employee.position}` : ''}${employee.department ? ` · ${employee.department}` : ''}${employee.status ? ` · ${employee.status}` : ''})`).join('; ');
+    return data.total
+      ? `${data.total === 1 ? 'Thông tin nhân viên' : `Tìm thấy ${data.total} nhân viên`}: ${names}`
+      : `Không tìm thấy nhân viên phù hợp với "${data.query}".`;
   }
   if (tool === 'get_attendance_overview') {
     const s = data.total || {};
@@ -168,7 +174,11 @@ router.post('/chat', wrap(async (req, res) => {
     const text = normalized;
     const reply = /^(allo|alo|hi|hello|chào|xin chào|w|ww|ok|oke|thanks|cảm ơn)\b/.test(text)
       ? 'Chào bạn! Mình là trợ lý AI HR. Bạn có thể hỏi về nhân viên, phòng ban, chấm công, nghỉ phép, tăng ca hoặc lương.'
-      : 'Mình chưa hiểu câu hỏi này. Bạn có thể hỏi về tổng nhân viên, phòng ban, chấm công, nghỉ phép, tăng ca hoặc lương nhé.';
+      : /thích tôi|yeu em|yêu em|i love you/.test(text)
+        ? 'Mình là trợ lý HR, không có cảm xúc cá nhân, nhưng luôn sẵn sàng hỗ trợ bạn tra cứu ngày công, phép năm và phiếu lương nhé!'
+        : /tiêu tiền|chi tiêu|đầu tư|dùng tiền/.test(text)
+          ? 'Mình chỉ hỗ trợ dữ liệu nhân sự và tiền lương trong hệ thống, không tư vấn chi tiêu cá nhân. Bạn có thể hỏi về phiếu lương, tạm ứng hoặc ngày công của mình nhé.'
+          : 'Mình chưa hiểu câu hỏi này. Bạn có thể hỏi về tổng nhân viên, phòng ban, chấm công, nghỉ phép, tăng ca hoặc lương nhé.';
     remember(req.user, message, 'small_talk', reply);
     audit(req.user, 'Trợ lý AI: small_talk');
     return res.json({ message: reply, provider: 'rules', tool: 'small_talk', data: null });

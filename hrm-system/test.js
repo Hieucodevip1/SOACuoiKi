@@ -1287,6 +1287,18 @@ const rejectedLeaveDate = futureBusinessDates(6, 1)[0];
   ok(assistantPreviousPayroll.s === 200 && assistantPreviousPayroll.d.tool === 'get_payroll_overview' && assistantPreviousPayroll.d.data.month === expectedPreviousMonth, 'tro ly hieu thang truoc');
   const assistantGreeting = await call('POST', '/assistant/chat', { message: 'allo bạn' }, U1);
   ok(assistantGreeting.s === 200 && assistantGreeting.d.tool === 'small_talk' && assistantGreeting.d.message.includes('Chào bạn'), 'tro ly hoi dap chao hoi');
+  const assistantEmployeeByNo = await call('POST', '/assistant/chat', { message: 'nhân viên 2 là ai' }, A);
+  ok(assistantEmployeeByNo.s === 200 && assistantEmployeeByNo.d.tool === 'get_employee_search'
+    && assistantEmployeeByNo.d.data.total >= 1
+    && assistantEmployeeByNo.d.data.employees.some((e) => Number(e.id) === 2 || String(e.code || '').endsWith('2'))
+    && assistantEmployeeByNo.d.message.includes('Thông tin nhân viên') && !assistantEmployeeByNo.d.message.includes('tổng cộng'),
+    'tro ly hieu cau hoi nhan vien 2 la ai tra thong tin ca nhan, khong tra tong so');
+  const assistantAffection = await call('POST', '/assistant/chat', { message: 'bạn thích tôi không' }, U1);
+  ok(assistantAffection.s === 200 && assistantAffection.d.tool === 'small_talk'
+    && assistantAffection.d.message.includes('không có cảm xúc cá nhân'), 'tro ly tra loi lich su cau hoi ngoai le');
+  const assistantSpending = await call('POST', '/assistant/chat', { message: 'nên tiêu tiền thế nào' }, U1);
+  ok(assistantSpending.s === 200 && assistantSpending.d.tool === 'small_talk'
+    && assistantSpending.d.message.includes('không tư vấn chi tiêu'), 'tro ly tu choi khuyen nghi chi tieu ngoai pham vi HR');
   ok((await call('POST', '/attendance/check-in', { kiosk: true, trust_score: 100 }, U1)).s === 403, 'kiosk yeu cau proof du trust_score client gui');
   const proofIdentity = { userId: 7, employeeId: 9, action: 'check-in' };
   const singleUseProof = kioskProof.issue(proofIdentity);
